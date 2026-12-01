@@ -25,6 +25,7 @@ import { PlatformMenuItem } from '../modules/platform-menu/entities/platform-men
 import { MenuItemImage } from '../modules/menu/entities/menu-item-image.entity';
 import { HeroSlide } from '../modules/cms/entities/hero-slide.entity';
 import { SiteVideo } from '../modules/cms/entities/site-video.entity';
+import { SalesImportBatch } from '../modules/sales-import/entities/sales-import-batch.entity';
 
 // Standalone DataSource for the TypeORM CLI (migration:generate/run/revert —
 // see ADR-008). NOT used by the running app — app.module.ts's
@@ -65,6 +66,7 @@ export const AppDataSource = new DataSource({
     HeroSlide,
     SiteVideo,
     Addon,
+    SalesImportBatch,
   ],
   migrations: [__dirname + '/migrations/*.{ts,js}'],
   // Always false, even in development — this DataSource is only ever used

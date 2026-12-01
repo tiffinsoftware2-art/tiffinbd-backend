@@ -271,6 +271,8 @@ const PAYMENT_LABELS: Record<string, string> = {
   CARD: 'Card',
   BANK: 'Bank transfer',
   OTHER: 'Other',
+  PLATFORM: 'Paid by platform',
+  COMPLIMENTARY: 'Complimentary',
 };
 
 const SUMMARY_LABELS: Array<[Exclude<keyof SalesSummary, 'byPayment' | 'byOutlet'>, string]> = [

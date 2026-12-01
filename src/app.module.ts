@@ -47,6 +47,8 @@ import { OrdersModule } from './modules/orders/orders.module';
 import { UsersModule } from './modules/users/users.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { ReportsModule } from './modules/reports/reports.module';
+import { SalesImportBatch } from './modules/sales-import/entities/sales-import-batch.entity';
+import { SalesImportModule } from './modules/sales-import/sales-import.module';
 
 @Module({
   imports: [
@@ -87,6 +89,7 @@ import { ReportsModule } from './modules/reports/reports.module';
           HeroSlide,
           SiteVideo,
           Addon,
+          SalesImportBatch,
         ],
         // Always off — including local/test. Schema changes must go through
         // committed migrations (see ADR-008) so drift shows up in dev, not
@@ -112,6 +115,7 @@ import { ReportsModule } from './modules/reports/reports.module';
     SettingsModule,
     AnalyticsModule,
     ReportsModule,
+    SalesImportModule,
     AuditModule,
   ],
   providers: [

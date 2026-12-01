@@ -38,6 +38,10 @@ export enum PaymentMethod {
   CARD = 'CARD',
   BANK = 'BANK',
   OTHER = 'OTHER',
+  // Paid through the delivery platform (Foodpanda / Foodi / Pathao).
+  PLATFORM = 'PLATFORM',
+  // Given free of charge.
+  COMPLIMENTARY = 'COMPLIMENTARY',
 }
 
 // Manual orders only — see ADR-005 and manual-order.md.
@@ -135,6 +139,12 @@ export class Order {
   @Index('IDX_orders_customerPhone')
   @Column({ type: 'varchar', length: 20, nullable: true, default: null })
   customerPhone: string | null;
+
+  // The sales import upload this order came from (sales_import_batches.id).
+  // Null for every order taken in TiffinBD itself.
+  @Index('IDX_orders_importBatchId')
+  @Column({ type: 'varchar', length: 36, nullable: true, default: null })
+  importBatchId: string | null;
 
   // ── Order Delete — soft-archive (null = active/not archived) — see order-delete.md / ADR-007 ──
   @Column({ type: 'datetime', precision: 3, nullable: true, default: null })
