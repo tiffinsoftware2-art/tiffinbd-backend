@@ -15,6 +15,8 @@ import { UpdateManualOrderConfigDto } from './dto/update-manual-order-config.dto
 import { MailService } from './mail.service';
 import { SettingsService } from './settings.service';
 import { Audit } from '../audit/audit.decorator';
+import { Permission } from '../../common/decorators/permission.decorator';
+import { PermissionLevel } from '../../common/permissions/permission-catalog';
 
 @Controller('api/v1/settings')
 @Roles(UserRole.ADMIN)
@@ -56,7 +58,10 @@ export class SettingsController {
   // this was ADMIN-only, BRANCH_MANAGER/MANAGER got 403 here and the dashboard
   // silently fell back to hardcoded 27/3 and VAT 0 — persisting stale pricing.
   @Get('manual-order')
-  @Roles(UserRole.BRANCH_MANAGER)
+  @Permission([
+    ['manual_order', PermissionLevel.EDIT],
+    ['settings', PermissionLevel.VIEW],
+  ])
   getManualOrderConfig() {
     return this.settings.getManualOrderConfigSafe();
   }
@@ -66,7 +71,7 @@ export class SettingsController {
   // credentials in escalation above — those stay ADMIN-only.
   @Audit('SETTINGS_MANUAL_ORDER_UPDATE', 'settings')
   @Put('manual-order')
-  @Roles(UserRole.BUSINESS_HEAD)
+  @Permission('settings', PermissionLevel.EDIT)
   updateManualOrderConfig(@Body() dto: UpdateManualOrderConfigDto) {
     return this.settings.updateManualOrderConfig(dto);
   }

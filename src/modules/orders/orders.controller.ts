@@ -32,6 +32,8 @@ import {
 } from './dto/order-delete.dto';
 import { OrdersService } from './orders.service';
 import { Audit } from '../audit/audit.decorator';
+import { Permission } from '../../common/decorators/permission.decorator';
+import { PermissionLevel } from '../../common/permissions/permission-catalog';
 
 @Controller('api/v1/orders')
 @Roles(UserRole.STAFF)
@@ -49,7 +51,7 @@ export class OrdersController {
   // Order Delete review queue — MUST be declared before @Get(':id') below,
   // otherwise Nest/Express would match "delete-requests" as an :id value.
   @Get('delete-requests')
-  @Roles(UserRole.ADMIN)
+  @Permission('delete_requests', PermissionLevel.VIEW)
   listDeleteRequests(@Query() filters: DeleteRequestFilterDto) {
     return this.ordersService.listDeleteRequests(filters.status);
   }
@@ -76,7 +78,7 @@ export class OrdersController {
 
   @Audit('ORDER_MANUAL_CREATE', 'order')
   @Post('manual')
-  @Roles(UserRole.BRANCH_MANAGER)
+  @Permission('manual_order', PermissionLevel.EDIT)
   @HttpCode(HttpStatus.CREATED)
   createManual(
     @Body() dto: CreateManualOrderDto,
@@ -92,7 +94,7 @@ export class OrdersController {
 
   @Audit('ORDER_MANUAL_UPDATE', 'order')
   @Patch('manual/:id')
-  @Roles(UserRole.BRANCH_MANAGER)
+  @Permission('manual_order', PermissionLevel.EDIT)
   @HttpCode(HttpStatus.OK)
   updateManual(
     @Param('id') id: string,
@@ -108,6 +110,7 @@ export class OrdersController {
   @Audit('ORDER_PAYMENT_UPDATE', 'order')
   @Patch(':id/payment')
   @HttpCode(HttpStatus.OK)
+  @Permission('orders', PermissionLevel.EDIT, { withRoles: true })
   updatePayment(
     @Param('id') id: string,
     @Body() dto: RecordPaymentDto,
@@ -119,6 +122,7 @@ export class OrdersController {
   @Audit('ORDER_ACCEPT', 'order')
   @Patch(':id/accept')
   @HttpCode(HttpStatus.OK)
+  @Permission('orders', PermissionLevel.EDIT, { withRoles: true })
   accept(@Param('id') id: string, @CurrentUser() actor: JwtPayload) {
     return this.ordersService.acceptOrder(id, actor);
   }
@@ -136,6 +140,7 @@ export class OrdersController {
   @Patch(':id/settle')
   @Roles(UserRole.MANAGER)
   @HttpCode(HttpStatus.OK)
+  @Permission('orders', PermissionLevel.EDIT, { withRoles: true })
   settle(
     @Param('id') id: string,
     @Body() dto: SettleOrderDto,
@@ -150,6 +155,7 @@ export class OrdersController {
   @Audit('ORDER_COMPLETE', 'order')
   @Patch(':id/complete')
   @HttpCode(HttpStatus.OK)
+  @Permission('orders', PermissionLevel.EDIT, { withRoles: true })
   complete(
     @Param('id') id: string,
     @CurrentUser() actor: JwtPayload,
@@ -163,6 +169,7 @@ export class OrdersController {
   @Patch(':id/uncomplete')
   @Roles(UserRole.SUPER_ADMIN)
   @HttpCode(HttpStatus.OK)
+  @Permission('orders', PermissionLevel.EDIT, { withRoles: true })
   uncomplete(@Param('id') id: string, @CurrentUser() actor: JwtPayload) {
     return this.ordersService.uncompleteOrder(id, actor);
   }
@@ -181,6 +188,7 @@ export class OrdersController {
   @Post(':id/archive')
   @Roles(UserRole.ADMIN)
   @HttpCode(HttpStatus.OK)
+  @Permission('orders', PermissionLevel.EDIT, { withRoles: true })
   archive(
     @Param('id') id: string,
     @Body() dto: ArchiveOrderDto,
@@ -193,6 +201,7 @@ export class OrdersController {
   @Patch(':id/unarchive')
   @Roles(UserRole.MANAGER)
   @HttpCode(HttpStatus.OK)
+  @Permission('orders', PermissionLevel.EDIT, { withRoles: true })
   unarchive(@Param('id') id: string, @CurrentUser() actor: JwtPayload) {
     return this.ordersService.unarchiveOrder(id, actor);
   }
@@ -200,6 +209,7 @@ export class OrdersController {
   @Audit('ORDER_DELETE_REQUEST', 'order')
   @Post(':id/delete-requests')
   @HttpCode(HttpStatus.CREATED)
+  @Permission('orders', PermissionLevel.EDIT, { withRoles: true })
   createDeleteRequest(
     @Param('id') id: string,
     @Body() dto: CreateDeleteRequestDto,
@@ -210,7 +220,7 @@ export class OrdersController {
 
   @Audit('ORDER_DELETE_APPROVE', 'order_delete_request')
   @Patch('delete-requests/:id/approve')
-  @Roles(UserRole.ADMIN)
+  @Permission('delete_requests', PermissionLevel.EDIT)
   @HttpCode(HttpStatus.OK)
   approveDeleteRequest(
     @Param('id') id: string,
@@ -221,7 +231,7 @@ export class OrdersController {
 
   @Audit('ORDER_DELETE_REJECT', 'order_delete_request')
   @Patch('delete-requests/:id/reject')
-  @Roles(UserRole.ADMIN)
+  @Permission('delete_requests', PermissionLevel.EDIT)
   @HttpCode(HttpStatus.OK)
   rejectDeleteRequest(
     @Param('id') id: string,

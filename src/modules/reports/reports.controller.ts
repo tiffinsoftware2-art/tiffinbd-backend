@@ -1,14 +1,17 @@
 import { Controller, Get, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
-import { Roles } from '../../common/decorators/roles.decorator';
-import { UserRole } from '../../common/enums/user-role.enum';
 import type { JwtPayload } from '../auth/auth.service';
 import { ReportFilterDto } from './dto/report-filter.dto';
 import { ReportsService } from './reports.service';
+import { Permission } from '../../common/decorators/permission.decorator';
+import {
+  BRANCH_BOUND_ROLES,
+  PermissionLevel,
+} from '../../common/permissions/permission-catalog';
 
 @Controller('api/v1/reports')
-@Roles(UserRole.BRANCH_MANAGER)
+@Permission('analytics', PermissionLevel.VIEW)
 export class ReportsController {
   constructor(private readonly reports: ReportsService) {}
 
@@ -18,7 +21,8 @@ export class ReportsController {
     @CurrentUser() actor: JwtPayload,
     @Res() res: Response,
   ): Promise<void> {
-    const isBranchManager = actor.role === UserRole.BRANCH_MANAGER;
+    // Branch Manager and Staff only ever see their own branch.
+    const isBranchManager = BRANCH_BOUND_ROLES.includes(actor.role);
     const scopedBranchId = isBranchManager
       ? actor.branchId
       : (filters.branchId ?? null);

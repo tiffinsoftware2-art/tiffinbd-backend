@@ -5,6 +5,8 @@ import { BranchesService } from './branches.service';
 import { CreateBranchDto } from './dto/create-branch.dto';
 import { UpdateBranchDto } from './dto/update-branch.dto';
 import { Audit } from '../audit/audit.decorator';
+import { Permission } from '../../common/decorators/permission.decorator';
+import { PermissionLevel } from '../../common/permissions/permission-catalog';
 
 @Controller('api/v1/branches')
 export class BranchesController {
@@ -18,7 +20,7 @@ export class BranchesController {
 
   @Audit('BRANCH_CREATE', 'branch')
   @Post()
-  @Roles(UserRole.ADMIN)
+  @Permission('branches', PermissionLevel.EDIT)
   create(@Body() dto: CreateBranchDto) {
     return this.branchesService.create(dto);
   }
@@ -30,21 +32,21 @@ export class BranchesController {
   }
 
   @Get(':id/activity')
-  @Roles(UserRole.ADMIN)
+  @Permission('branches', PermissionLevel.VIEW)
   getActivity(@Param('id') id: string) {
     return this.branchesService.getBranchActivity(id);
   }
 
   @Audit('BRANCH_UPDATE', 'branch')
   @Patch(':id')
-  @Roles(UserRole.ADMIN)
+  @Permission('branches', PermissionLevel.EDIT)
   update(@Param('id') id: string, @Body() dto: UpdateBranchDto) {
     return this.branchesService.update(id, dto);
   }
 
   @Audit('BRANCH_DELETE', 'branch')
   @Delete(':id')
-  @Roles(UserRole.ADMIN)
+  @Permission('branches', PermissionLevel.EDIT)
   remove(@Param('id') id: string) {
     return this.branchesService.remove(id);
   }

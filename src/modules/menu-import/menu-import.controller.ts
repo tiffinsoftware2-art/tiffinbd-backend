@@ -8,18 +8,18 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { Roles } from '../../common/decorators/roles.decorator';
-import { UserRole } from '../../common/enums/user-role.enum';
 import { Audit } from '../audit/audit.decorator';
 import { buildTemplate, MAX_IMPORT_BYTES } from './menu-import.parser';
 import { MenuImportService } from './menu-import.service';
+import { Permission } from '../../common/decorators/permission.decorator';
+import { PermissionLevel } from '../../common/permissions/permission-catalog';
 
 type Upload = { buffer: Buffer; size: number; originalname: string } | undefined;
 const uploadOptions = { limits: { fileSize: MAX_IMPORT_BYTES } };
 
 // ADMIN+ only, like editing the menu itself. `target` is WEBSITE or a platform.
 @Controller('api/v1/menu-import')
-@Roles(UserRole.ADMIN)
+@Permission('menu', PermissionLevel.EDIT)
 export class MenuImportController {
   constructor(private readonly importer: MenuImportService) {}
 

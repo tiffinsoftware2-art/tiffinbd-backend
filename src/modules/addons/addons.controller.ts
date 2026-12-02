@@ -4,6 +4,8 @@ import { UserRole } from '../../common/enums/user-role.enum';
 import { Audit } from '../audit/audit.decorator';
 import { AddonsService } from './addons.service';
 import { CreateAddonDto, UpdateAddonDto } from './dto/addon.dto';
+import { Permission } from '../../common/decorators/permission.decorator';
+import { PermissionLevel } from '../../common/permissions/permission-catalog';
 
 @Controller('api/v1/addons')
 export class AddonsController {
@@ -19,21 +21,21 @@ export class AddonsController {
 
   @Audit('ADDON_CREATE', 'addon')
   @Post()
-  @Roles(UserRole.ADMIN)
+  @Permission('addons', PermissionLevel.EDIT)
   create(@Body() dto: CreateAddonDto) {
     return this.addons.create(dto);
   }
 
   @Audit('ADDON_UPDATE', 'addon')
   @Patch(':id')
-  @Roles(UserRole.ADMIN)
+  @Permission('addons', PermissionLevel.EDIT)
   update(@Param('id') id: string, @Body() dto: UpdateAddonDto) {
     return this.addons.update(id, dto);
   }
 
   @Audit('ADDON_DELETE', 'addon')
   @Delete(':id')
-  @Roles(UserRole.ADMIN)
+  @Permission('addons', PermissionLevel.EDIT)
   remove(@Param('id') id: string) {
     return this.addons.remove(id);
   }

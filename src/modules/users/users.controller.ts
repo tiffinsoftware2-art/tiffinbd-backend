@@ -11,8 +11,6 @@ import {
   Query,
 } from '@nestjs/common';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
-import { Roles } from '../../common/decorators/roles.decorator';
-import { UserRole } from '../../common/enums/user-role.enum';
 import type { JwtPayload } from '../auth/auth.service';
 import { AdminResetPasswordDto } from './dto/admin-reset-password.dto';
 import { CreateUserDto } from './dto/create-user.dto';
@@ -20,13 +18,18 @@ import { ListUsersDto } from './dto/list-users.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { UsersService } from './users.service';
 import { Audit } from '../audit/audit.decorator';
+import { Permission } from '../../common/decorators/permission.decorator';
+import { PermissionLevel } from '../../common/permissions/permission-catalog';
 
 @Controller('api/v1/users')
 export class UsersController {
   constructor(private readonly usersService: UsersService) {}
 
   @Get()
-  @Roles(UserRole.MANAGER)
+  @Permission([
+    ['users', PermissionLevel.VIEW],
+    ['logs', PermissionLevel.VIEW],
+  ])
   findAll(@Query() query: ListUsersDto) {
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
@@ -34,7 +37,10 @@ export class UsersController {
   }
 
   @Get(':id')
-  @Roles(UserRole.MANAGER)
+  @Permission([
+    ['users', PermissionLevel.VIEW],
+    ['logs', PermissionLevel.VIEW],
+  ])
   findOne(@Param('id') id: string) {
     return this.usersService.findById(id);
   }
@@ -42,14 +48,14 @@ export class UsersController {
   @Audit('USER_CREATE', 'user')
   @Post()
   @HttpCode(HttpStatus.CREATED)
-  @Roles(UserRole.ADMIN)
+  @Permission('users', PermissionLevel.EDIT)
   create(@Body() dto: CreateUserDto, @CurrentUser() requester: JwtPayload) {
     return this.usersService.create(dto, requester);
   }
 
   @Audit('USER_UPDATE', 'user')
   @Patch(':id')
-  @Roles(UserRole.ADMIN)
+  @Permission('users', PermissionLevel.EDIT)
   update(
     @Param('id') id: string,
     @Body() dto: UpdateUserDto,
@@ -61,7 +67,7 @@ export class UsersController {
   @Audit('USER_DELETE', 'user')
   @Delete(':id')
   @HttpCode(HttpStatus.OK)
-  @Roles(UserRole.ADMIN)
+  @Permission('users', PermissionLevel.EDIT)
   remove(@Param('id') id: string, @CurrentUser() requester: JwtPayload) {
     return this.usersService.remove(id, requester);
   }
@@ -69,7 +75,7 @@ export class UsersController {
   @Audit('USER_PASSWORD_RESET', 'user')
   @Patch(':id/password')
   @HttpCode(HttpStatus.OK)
-  @Roles(UserRole.ADMIN)
+  @Permission('users', PermissionLevel.EDIT)
   resetPassword(
     @Param('id') id: string,
     @Body() dto: AdminResetPasswordDto,
@@ -79,7 +85,7 @@ export class UsersController {
   }
 
   @Get(':id/login-activity')
-  @Roles(UserRole.ADMIN)
+  @Permission('users', PermissionLevel.VIEW)
   getLoginActivity(@Param('id') id: string, @Query('limit') limit?: string) {
     const parsedLimit = Math.min(parseInt(limit ?? '50', 10) || 50, 200);
     return this.usersService.getLoginActivity(id, parsedLimit);

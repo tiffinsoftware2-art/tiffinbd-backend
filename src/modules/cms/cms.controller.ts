@@ -18,8 +18,6 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Request } from 'express';
 import { Public } from '../../common/decorators/public.decorator';
-import { Roles } from '../../common/decorators/roles.decorator';
-import { UserRole } from '../../common/enums/user-role.enum';
 import { publicBaseUrl } from '../../common/utils/public-base-url';
 import { Audit } from '../audit/audit.decorator';
 import {
@@ -29,15 +27,18 @@ import {
   UpdateVideoDto,
 } from './cms.dto';
 import { CmsService, MAX_HERO_IMAGE_BYTES } from './cms.service';
+import { Permission } from '../../common/decorators/permission.decorator';
+import { PermissionLevel } from '../../common/permissions/permission-catalog';
 
 // Website CMS — Super Admin only. Hero slider images and YouTube videos shown
 // on the customer website.
 @Controller('api/v1/cms')
-@Roles(UserRole.SUPER_ADMIN)
+@Permission('cms', PermissionLevel.EDIT)
 export class CmsController {
   constructor(private readonly cms: CmsService) {}
 
   @Get()
+  @Permission('cms', PermissionLevel.VIEW)
   content(@Req() req: Request) {
     return this.cms.content(publicBaseUrl(req));
   }
