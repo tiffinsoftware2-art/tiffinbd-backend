@@ -50,6 +50,7 @@ import { ReportsModule } from './modules/reports/reports.module';
 import { SalesImportBatch } from './modules/sales-import/entities/sales-import-batch.entity';
 import { SalesImportModule } from './modules/sales-import/sales-import.module';
 import { RolePermission } from './modules/permissions/entities/role-permission.entity';
+import { PlatformMenuItemImage } from './modules/platform-menu/entities/platform-menu-item-image.entity';
 import { PermissionsModule } from './modules/permissions/permissions.module';
 
 @Module({
@@ -93,6 +94,7 @@ import { PermissionsModule } from './modules/permissions/permissions.module';
           Addon,
           SalesImportBatch,
           RolePermission,
+          PlatformMenuItemImage,
         ],
         // Always off — including local/test. Schema changes must go through
         // committed migrations (see ADR-008) so drift shows up in dev, not

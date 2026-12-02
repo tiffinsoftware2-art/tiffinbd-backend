@@ -45,4 +45,8 @@ export class PlatformMenuItem {
 
   @UpdateDateColumn()
   updated_at: Date;
+
+  // Virtual: set by PlatformMenuService when a photo was uploaded (time of its
+  // last change in ms, used to bust caches). Not a column.
+  uploaded_image_version?: number | null;
 }

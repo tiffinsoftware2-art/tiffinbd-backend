@@ -3,11 +3,19 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
+  NotFoundException,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Query,
+  StreamableFile,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { MAX_MENU_IMAGE_BYTES } from '../menu/menu-image.util';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { UserRole } from '../../common/enums/user-role.enum';
 import { Audit } from '../audit/audit.decorator';
@@ -58,5 +66,40 @@ export class PlatformMenuController {
   @Permission('platform_menus', PermissionLevel.EDIT)
   remove(@Param('id') id: string) {
     return this.service.remove(id);
+  }
+
+  // The item's photo. Needs a login, like the rest of the platform menu
+  // (anyone who can read the menu for order taking can see its photos).
+  // The dashboard adds ?v=<time> to the link, so it can be cached for long.
+  @Get(':id/image')
+  @Roles(UserRole.STAFF)
+  @Header('Cache-Control', 'private, max-age=31536000, immutable')
+  async getImage(
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<StreamableFile> {
+    const image = await this.service.getImage(id);
+    if (!image) throw new NotFoundException('No photo for this item');
+    return new StreamableFile(image.data, { type: image.mime_type });
+  }
+
+  // Upload or replace the photo (multipart field "file").
+  @Audit('PLATFORM_MENU_ITEM_IMAGE_UPLOAD', 'platform_menu_item')
+  @Post(':id/image')
+  @Permission('platform_menus', PermissionLevel.EDIT)
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: MAX_MENU_IMAGE_BYTES } }),
+  )
+  uploadImage(
+    @Param('id', ParseUUIDPipe) id: string,
+    @UploadedFile() file: { buffer: Buffer; size: number } | undefined,
+  ) {
+    return this.service.setImage(id, file);
+  }
+
+  @Audit('PLATFORM_MENU_ITEM_IMAGE_DELETE', 'platform_menu_item')
+  @Delete(':id/image')
+  @Permission('platform_menus', PermissionLevel.EDIT)
+  deleteImage(@Param('id', ParseUUIDPipe) id: string) {
+    return this.service.removeImage(id);
   }
 }

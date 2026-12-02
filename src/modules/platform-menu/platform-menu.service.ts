@@ -6,11 +6,13 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { detectImageMime, MAX_MENU_IMAGE_BYTES } from '../menu/menu-image.util';
 import { MenuService } from '../menu/menu.service';
 import {
   CreatePlatformMenuItemDto,
   UpdatePlatformMenuItemDto,
 } from './dto/platform-menu-item.dto';
+import { PlatformMenuItemImage } from './entities/platform-menu-item-image.entity';
 import { PlatformMenuItem } from './entities/platform-menu-item.entity';
 import {
   PLATFORM_MENU_SOURCES,
@@ -22,6 +24,8 @@ export class PlatformMenuService {
   constructor(
     @InjectRepository(PlatformMenuItem)
     private readonly repo: Repository<PlatformMenuItem>,
+    @InjectRepository(PlatformMenuItemImage)
+    private readonly imageRepo: Repository<PlatformMenuItemImage>,
     private readonly menuService: MenuService,
   ) {}
 
@@ -33,10 +37,27 @@ export class PlatformMenuService {
         `platform must be one of: ${PLATFORM_MENU_SOURCES.join(', ')}`,
       );
     }
-    return this.repo.find({
-      where: platform ? { platform } : {},
-      order: { platform: 'ASC', category: 'ASC', serial: 'DESC', name: 'ASC' },
-    });
+    const [items, images] = await Promise.all([
+      this.repo.find({
+        where: platform ? { platform } : {},
+        order: {
+          platform: 'ASC',
+          category: 'ASC',
+          serial: 'DESC',
+          name: 'ASC',
+        },
+      }),
+      // Only which items have a photo, and when it changed: never the bytes.
+      this.imageRepo.find({
+        select: { platform_menu_item_id: true, updated_at: true },
+      }),
+    ]);
+    const versionById = new Map(
+      images.map((i) => [i.platform_menu_item_id, i.updated_at.getTime()]),
+    );
+    for (const item of items)
+      item.uploaded_image_version = versionById.get(item.id) ?? null;
+    return items;
   }
 
   async create(dto: CreatePlatformMenuItemDto): Promise<PlatformMenuItem> {
@@ -73,7 +94,49 @@ export class PlatformMenuService {
   // Orders keep their own copy of each line's name and price, so removing a
   // platform item never changes past orders.
   async remove(id: string): Promise<{ deleted: true }> {
-    await this.repo.remove(await this.get(id));
+    const item = await this.get(id);
+    await this.imageRepo.delete({ platform_menu_item_id: item.id });
+    await this.repo.remove(item);
+    return { deleted: true };
+  }
+
+  // ── Uploaded photo ────────────────────────────────────────────────────────
+
+  async getImage(id: string): Promise<PlatformMenuItemImage | null> {
+    return this.imageRepo.findOneBy({ platform_menu_item_id: id });
+  }
+
+  async setImage(
+    id: string,
+    file: { buffer: Buffer; size: number } | undefined,
+  ): Promise<{ uploaded_image_version: number }> {
+    const item = await this.get(id);
+    if (!file || !file.buffer?.length)
+      throw new BadRequestException('No image file was sent');
+    if (file.size > MAX_MENU_IMAGE_BYTES)
+      throw new BadRequestException('Image is too large (max 2 MB)');
+    // The real format comes from the file's first bytes, never its name.
+    const mime = detectImageMime(file.buffer);
+    if (!mime)
+      throw new BadRequestException(
+        'Only JPEG, PNG or WebP images are allowed',
+      );
+    await this.imageRepo.save(
+      this.imageRepo.create({
+        platform_menu_item_id: item.id,
+        data: file.buffer,
+        mime_type: mime,
+      }),
+    );
+    const saved = await this.imageRepo.findOneByOrFail({
+      platform_menu_item_id: item.id,
+    });
+    return { uploaded_image_version: saved.updated_at.getTime() };
+  }
+
+  async removeImage(id: string): Promise<{ deleted: true }> {
+    await this.get(id);
+    await this.imageRepo.delete({ platform_menu_item_id: id });
     return { deleted: true };
   }
 
@@ -81,7 +144,8 @@ export class PlatformMenuService {
   // afterwards. Never overwrites: an item whose name already exists on that
   // platform is skipped, so it is safe to run again. The website menu itself
   // can hold several items with the same name; a platform menu keeps one per
-  // name (the first), since (platform, name) is unique.
+  // name (the first), since (platform, name) is unique. A photo uploaded for
+  // the website item is copied too, one item at a time.
   async copyFromWebsite(
     platform: PlatformMenuSource,
   ): Promise<{ created: number; skipped: number }> {
@@ -92,22 +156,34 @@ export class PlatformMenuService {
     const taken = new Set(existing.map((e) => e.name));
 
     const fresh: PlatformMenuItem[] = [];
+    const photoFrom = new Map<PlatformMenuItem, string>(); // -> website item id
     for (const i of websiteItems) {
       const name = i.name.trim();
       if (taken.has(name)) continue;
       taken.add(name);
-      fresh.push(
-        this.repo.create({
-          platform,
-          name,
-          category: i.category?.name ?? null,
-          price: Number(i.price),
-          is_active: true,
-          serial: i.serial ?? null,
+      const row = this.repo.create({
+        platform,
+        name,
+        category: i.category?.name ?? null,
+        price: Number(i.price),
+        is_active: true,
+        serial: i.serial ?? null,
+      });
+      fresh.push(row);
+      if (i.uploaded_image_version) photoFrom.set(row, i.id);
+    }
+    if (fresh.length > 0) await this.repo.save(fresh);
+    for (const [row, websiteId] of photoFrom) {
+      const photo = await this.menuService.getImage(websiteId);
+      if (!photo) continue;
+      await this.imageRepo.save(
+        this.imageRepo.create({
+          platform_menu_item_id: row.id,
+          data: photo.data,
+          mime_type: photo.mime_type,
         }),
       );
     }
-    if (fresh.length > 0) await this.repo.save(fresh);
     return {
       created: fresh.length,
       skipped: websiteItems.length - fresh.length,

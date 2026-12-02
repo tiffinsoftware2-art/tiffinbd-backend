@@ -35,12 +35,48 @@ function setup(rows: Row[] = [], websiteItems: unknown[] = []) {
     save: jest.fn().mockImplementation((x: unknown) => Promise.resolve(x)),
     remove: jest.fn().mockResolvedValue(undefined),
   };
-  const menu = { findAllItems: jest.fn().mockResolvedValue(websiteItems) };
+  const photos = new Map<string, { data: Buffer; mime_type: string }>();
+  const imageRepo = {
+    find: jest.fn().mockResolvedValue([]),
+    findOneBy: jest.fn(),
+    findOneByOrFail: jest
+      .fn()
+      .mockResolvedValue({ updated_at: new Date(1700000000000) }),
+    create: jest.fn().mockImplementation((x: unknown) => x),
+    save: jest
+      .fn()
+      .mockImplementation(
+        (x: {
+          platform_menu_item_id: string;
+          data: Buffer;
+          mime_type: string;
+        }) => {
+          photos.set(x.platform_menu_item_id, x);
+          return Promise.resolve(x);
+        },
+      ),
+    delete: jest.fn().mockResolvedValue({}),
+  };
+  const menu = {
+    findAllItems: jest.fn().mockResolvedValue(websiteItems),
+    getImage: jest.fn().mockResolvedValue({
+      data: Buffer.from([0xff, 0xd8, 0xff]),
+      mime_type: 'image/jpeg',
+    }),
+  };
   return {
-    service: new PlatformMenuService(repo as never, menu as never),
+    service: new PlatformMenuService(
+      repo as never,
+      imageRepo as never,
+      menu as never,
+    ),
     repo,
+    imageRepo,
+    photos,
   };
 }
+
+const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10]);
 
 describe('PlatformMenuService', () => {
   it('rejects an unknown platform filter', async () => {
@@ -153,5 +189,63 @@ describe('PlatformMenuService', () => {
     expect(repo.save).toHaveBeenCalledWith([
       expect.objectContaining({ name: 'Corn Dog', price: 179 }),
     ]);
+  });
+
+  it('copy-from-website copies the website photo too', async () => {
+    const website = [
+      {
+        id: 'w1',
+        name: 'Burger',
+        price: '199.00',
+        category: null,
+        serial: null,
+        uploaded_image_version: 123,
+      },
+      { id: 'w2', name: 'Fries', price: '99.00', category: null, serial: null },
+    ];
+    const { service, repo, photos } = setup([], website);
+    repo.save.mockImplementation((xs: { name: string; id?: string }[]) => {
+      xs.forEach((x) => (x.id = `new-${x.name}`));
+      return Promise.resolve(xs);
+    });
+    await service.copyFromWebsite('FOODPANDA');
+    expect([...photos.keys()]).toEqual(['new-Burger']);
+  });
+
+  it('saves a JPEG photo and refuses other files', async () => {
+    const row = {
+      id: '1',
+      platform: 'PATHAO',
+      name: 'Burger',
+      price: 1,
+      category: null,
+    };
+    const { service, photos } = setup([row]);
+    await expect(
+      service.setImage('1', { buffer: JPEG, size: JPEG.length }),
+    ).resolves.toEqual({ uploaded_image_version: 1700000000000 });
+    expect(photos.get('1')?.mime_type).toBe('image/jpeg');
+    const text = Buffer.from('not an image');
+    await expect(
+      service.setImage('1', { buffer: text, size: text.length }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(service.setImage('1', undefined)).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+  });
+
+  it('removes the photo when the item is deleted', async () => {
+    const row = {
+      id: '1',
+      platform: 'PATHAO',
+      name: 'Burger',
+      price: 1,
+      category: null,
+    };
+    const { service, imageRepo } = setup([row]);
+    await service.remove('1');
+    expect(imageRepo.delete).toHaveBeenCalledWith({
+      platform_menu_item_id: '1',
+    });
   });
 });
