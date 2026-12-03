@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { normalisePlatformOrderId } from './platform-order-id.util';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -46,6 +47,7 @@ import { resolveManualCustomer } from './manual-customer.util';
 import { OrdersGateway } from './orders.gateway';
 import { OrdersRepository } from './orders.repository';
 import { MailService } from '../settings/mail.service';
+import { AlertConfigService } from '../settings/alert-config.service';
 import { SettingsService } from '../settings/settings.service';
 import { UserRole } from '../../common/enums/user-role.enum';
 
@@ -228,6 +230,9 @@ export class OrdersService {
     private readonly mail: MailService,
     private readonly settings: SettingsService,
     @InjectRepository(Branch) private readonly branchRepo: Repository<Branch>,
+    // Optional so the many places that build this service by hand (tests) keep
+    // working; with no config the live event simply carries no `alertRoles`.
+    @Optional() private readonly alertConfig?: AlertConfigService,
   ) {}
 
   async storeOrder(
@@ -235,7 +240,7 @@ export class OrdersService {
     branchId: string | null = null,
   ): Promise<Order> {
     const order = await this.repo.create(unified, branchId);
-    this.emitOrderCreated(order);
+    await this.emitOrderCreated(order);
     return order;
   }
 
@@ -327,7 +332,7 @@ export class OrdersService {
       platformOrderId,
     );
     await this.repo.enrichCreators([order]);
-    this.emitOrderCreated(order);
+    await this.emitOrderCreated(order);
     return order;
   }
 
@@ -447,9 +452,27 @@ export class OrdersService {
     );
   }
 
-  private emitOrderCreated(order: Order): void {
+  /**
+   * Which roles are chosen to ring for a new order (the Super Admin's setting).
+   * Rides along on the live order.created event so a phone that is connected
+   * obeys the same choice the push does, instead of ringing for every order it
+   * is sent — branchless roles are sent all of them. undefined when it cannot be
+   * read: the app then rings as it always did, because missing an order is worse
+   * than ringing for one.
+   */
+  private async newOrderAlertRoles(): Promise<string[] | undefined> {
+    try {
+      return (await this.alertConfig?.getConfig())?.newOrder.roles;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async emitOrderCreated(order: Order): Promise<void> {
+    const alertRoles = await this.newOrderAlertRoles();
     // Full Order shape — used by dashboard and mobile app via Socket.IO
     const socketPayload = {
+      alertRoles,
       id: order.id,
       externalId: order.externalId,
       source: order.source,
