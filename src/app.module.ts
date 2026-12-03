@@ -22,6 +22,7 @@ import { OrderCompletion } from './modules/orders/entities/order-completion.enti
 import { Device } from './modules/devices/entities/device.entity';
 import { EscalationConfig } from './modules/settings/entities/escalation-config.entity';
 import { ManualOrderConfig } from './modules/settings/entities/manual-order-config.entity';
+import { AlertLevel } from './modules/settings/entities/alert-level.entity';
 import { AuditLog } from './modules/audit/entities/audit-log.entity';
 import { AuditModule } from './modules/audit/audit.module';
 import { AuditInterceptor } from './modules/audit/audit.interceptor';
@@ -86,6 +87,7 @@ import { PermissionsModule } from './modules/permissions/permissions.module';
           Device,
           EscalationConfig,
           ManualOrderConfig,
+          AlertLevel,
           AuditLog,
           PlatformMenuItem,
           MenuItemImage,

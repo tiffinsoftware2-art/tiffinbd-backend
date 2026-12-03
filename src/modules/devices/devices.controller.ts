@@ -68,6 +68,28 @@ export class DevicesController {
     return { tokens };
   }
 
+  // Alert ladder (see settings/alert-levels.ts). Called by tiffinbd-notification:
+  // the ladder once per order, then the devices for each step as it fires. The
+  // fixed lookups above stay in place and unchanged until that service has been
+  // moved over to these. Internal token, not JWT.
+  @Get('alert-levels')
+  @Public()
+  @UseGuards(InternalServiceTokenGuard)
+  async getAlertLevels() {
+    return { levels: await this.devicesService.getAlertLadder() };
+  }
+
+  @Get('level-tokens')
+  @Public()
+  @UseGuards(InternalServiceTokenGuard)
+  async getLevelTokens(
+    @Query('level') level: string,
+    @Query('branchId') branchId?: string,
+  ): Promise<{ tokens: string[] }> {
+    const tokens = await this.devicesService.getTokensForLevel(branchId ?? null, level);
+    return { tokens };
+  }
+
   // Called by tiffinbd-notification to prune expired FCM tokens
   @Audit('DEVICE_TOKEN_DELETE', 'device')
   @Delete('token')

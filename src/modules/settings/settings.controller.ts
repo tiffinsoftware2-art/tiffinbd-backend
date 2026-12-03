@@ -8,6 +8,10 @@ import {
   Post,
   Put,
 } from '@nestjs/common';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import type { JwtPayload } from '../auth/auth.service';
+import { UpdateAlertLevelsDto } from './dto/update-alert-levels.dto';
+import { AlertLevelsService } from './alert-levels.service';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { UserRole } from '../../common/enums/user-role.enum';
 import { UpdateEscalationConfigDto } from './dto/update-escalation-config.dto';
@@ -24,6 +28,7 @@ export class SettingsController {
   constructor(
     private readonly settings: SettingsService,
     private readonly mail: MailService,
+    private readonly alertLevels: AlertLevelsService,
   ) {}
 
   @Get('escalation')
@@ -48,6 +53,24 @@ export class SettingsController {
       const message = err instanceof Error ? err.message : String(err);
       throw new HttpException({ ok: false, message }, HttpStatus.BAD_GATEWAY);
     }
+  }
+
+  // Alert ladder: who is alerted for a new order, level by level, and who gets
+  // the final escalation. Anyone ADMIN+ may read it (the controller default);
+  // only the Super Admin may change it, because it decides who is woken for a
+  // missed order. The device lookups read it on every order, so a save applies
+  // to the next order that arrives; orders already waiting finish on the
+  // ladder they started with.
+  @Get('alert-levels')
+  getAlertLevels() {
+    return this.alertLevels.getView();
+  }
+
+  @Audit('SETTINGS_ALERT_LEVELS_UPDATE', 'settings')
+  @Put('alert-levels')
+  @Roles(UserRole.SUPER_ADMIN)
+  updateAlertLevels(@Body() dto: UpdateAlertLevelsDto, @CurrentUser() actor: JwtPayload) {
+    return this.alertLevels.update(dto, actor.sub);
   }
 
   // Manual Order defaults (VAT%, delivery charge, platform fee).

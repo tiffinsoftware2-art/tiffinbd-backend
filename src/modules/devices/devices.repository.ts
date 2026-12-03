@@ -5,7 +5,9 @@ import { Device } from './entities/device.entity';
 import {
   ESCALATION_ALERT_ROLES,
   GLOBAL_ORDER_ALERT_ROLES,
+  UserRole,
 } from '../../common/enums/user-role.enum';
+import { splitRolesByScope } from '../settings/alert-levels';
 
 @Injectable()
 export class DevicesRepository {
@@ -85,6 +87,44 @@ export class DevicesRepository {
       .innerJoin('users', 'u', 'u.id = d.user_id')
       .where('u.role IN (:...roles)', { roles: ESCALATION_ALERT_ROLES })
       .andWhere('u.is_active = :active', { active: true })
+      .select('DISTINCT d.fcm_token', 'fcm_token')
+      .getRawMany<{ fcm_token: string }>();
+    return rows.map((r) => r.fcm_token);
+  }
+
+  /**
+   * FCM tokens for a set of roles — the lookup behind the alert ladder.
+   *
+   * Outlet-bound roles (BRANCH_MANAGER, STAFF) match the devices of `branchId`
+   * only; every other role is branchless and matches all branches. A device row
+   * whose user no longer resolves still counts as an outlet device, exactly as
+   * in findOrderAlertTokens above (LEFT JOIN, and `devices` has no FK on
+   * user_id), so the default ladder reaches the same devices that query does.
+   *
+   * Returns [] when no arm applies — notably an outlet-only role set with no
+   * `branchId` — rather than building an `IN ()`, which is not valid SQL.
+   */
+  async findTokensForRoles(branchId: string | null, roles: UserRole[]): Promise<string[]> {
+    const { branchBound, global } = splitRolesByScope(roles);
+    const arms: string[] = [];
+    const params: Record<string, unknown> = {};
+
+    if (branchBound.length > 0 && branchId) {
+      arms.push('(d.branch_id = :branchId AND (u.id IS NULL OR u.role IN (:...branchBoundRoles)))');
+      params.branchId = branchId;
+      params.branchBoundRoles = branchBound;
+    }
+    if (global.length > 0) {
+      arms.push('(u.role IN (:...globalRoles) AND u.is_active = :active)');
+      params.globalRoles = global;
+      params.active = true;
+    }
+    if (arms.length === 0) return [];
+
+    const rows = await this.repo
+      .createQueryBuilder('d')
+      .leftJoin('users', 'u', 'u.id = d.user_id')
+      .where(arms.join(' OR '), params)
       .select('DISTINCT d.fcm_token', 'fcm_token')
       .getRawMany<{ fcm_token: string }>();
     return rows.map((r) => r.fcm_token);
