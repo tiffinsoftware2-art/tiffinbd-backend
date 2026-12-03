@@ -21,6 +21,7 @@ import type {
   RecordPaymentDto,
 } from './dto/payment.dto';
 import { OrdersRepository } from './orders.repository';
+import { assertNotLockedByEscalation } from './escalation-lock';
 
 const BRANCH_SCOPED = new Set<string>([
   UserRole.BRANCH_MANAGER,
@@ -68,6 +69,7 @@ export class PaymentChangeService {
     const order = await this.orders.findById(orderId);
     if (!order) throw new NotFoundException('Order not found');
     this.assertBranch(order, actor);
+    assertNotLockedByEscalation(order, actor);
     if (
       !isAdminRole(actor.role) &&
       order.paymentStatus !== PaymentStatus.PENDING
@@ -91,6 +93,7 @@ export class PaymentChangeService {
     const order = await this.orders.findById(orderId);
     if (!order) throw new NotFoundException('Order not found');
     this.assertBranch(order, actor);
+    assertNotLockedByEscalation(order, actor);
     if (order.archivedAt) throw new ConflictException('Order is archived');
     if (order.paymentStatus === PaymentStatus.PENDING) {
       throw new BadRequestException(

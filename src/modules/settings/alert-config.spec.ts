@@ -1,11 +1,14 @@
 import { UserRole } from '../../common/enums/user-role.enum';
 import {
   AlertConfig,
+  ALARM_GRACE_MS,
   DEFAULT_ALERT_CONFIG,
+  decideEscalatedAccept,
   EscalationStep,
   MAX_ESCALATE_AFTER_SECONDS,
   MAX_STEP_WAIT_SECONDS,
   parseRoles,
+  rolesAlarmedSoFar,
   splitRolesByScope,
   validateAlertConfig,
 } from './alert-config';
@@ -18,7 +21,8 @@ const cfg = (
   newRoles: UserRole[],
   escalateAfterSeconds: number,
   escalation: EscalationStep[],
-): AlertConfig => ({ newOrder: { roles: newRoles, escalateAfterSeconds }, escalation });
+  accept: AlertConfig['escalationAccept'] = DEFAULT_ALERT_CONFIG.escalationAccept,
+): AlertConfig => ({ newOrder: { roles: newRoles, escalateAfterSeconds }, escalation, escalationAccept: accept });
 const msgs = (c: AlertConfig) => validateAlertConfig(c).join(' | ');
 
 describe('DEFAULT_ALERT_CONFIG', () => {
@@ -129,6 +133,116 @@ describe('validateAlertConfig — escalation chain', () => {
     expect(
       validateAlertConfig(cfg([MANAGER], 3, [step([], 1), step([STAFF])])).length,
     ).toBeGreaterThanOrEqual(5);
+  });
+});
+
+describe('validateAlertConfig — who may accept an escalated order', () => {
+  const chain = [step([MANAGER])];
+  const accept = (roles: UserRole[], onlyOnceAlarmed = false) => ({ roles, onlyOnceAlarmed });
+  const v = (a: AlertConfig['escalationAccept']) => validateAlertConfig(cfg(OUTLET, 30, chain, a));
+
+  it('accepts the default (Manager and above, from the moment of escalation)', () => {
+    expect(v(DEFAULT_ALERT_CONFIG.escalationAccept)).toEqual([]);
+  });
+
+  it('accepts Super Admin alone, and with the timing switch on', () => {
+    expect(v(accept([SUPER_ADMIN]))).toEqual([]);
+    expect(v(accept([SUPER_ADMIN, ADMIN], true))).toEqual([]);
+  });
+
+  it('never lets an outlet role accept an escalated order', () => {
+    expect(v(accept([SUPER_ADMIN, STAFF])).join(' ')).toMatch(/Outlet roles can never accept an escalated order/);
+    expect(v(accept([SUPER_ADMIN, BRANCH_MANAGER])).join(' ')).toMatch(/Outlet roles can never accept/);
+  });
+
+  it('always keeps Super Admin, so an escalated order cannot be stranded', () => {
+    expect(v(accept([MANAGER, ADMIN])).join(' ')).toMatch(/Super Admin must always be able to accept/);
+  });
+
+  it('rejects an empty list, repeats and unknown roles', () => {
+    expect(v(accept([])).join(' ')).toMatch(/needs at least one role/);
+    expect(v(accept([SUPER_ADMIN, SUPER_ADMIN])).join(' ')).toMatch(/more than once/);
+    expect(v(accept([SUPER_ADMIN, 'JANITOR' as UserRole])).join(' ')).toMatch(/unknown role/);
+  });
+});
+
+describe('rolesAlarmedSoFar', () => {
+  const T0 = new Date('2026-12-03T10:00:00Z');
+  const at = (seconds: number) => new Date(T0.getTime() + seconds * 1000);
+  // Manager at once, Admin after 60s, Super Admin after a further 120s (= 180s)
+  const chain = [step([MANAGER], 60), step([ADMIN], 120), step([SUPER_ADMIN])];
+
+  it('has alarmed only step 1 at the moment of escalation', () => {
+    expect(rolesAlarmedSoFar(chain, T0, T0)).toEqual([MANAGER]);
+  });
+
+  it('adds each step when its wait is up', () => {
+    expect(rolesAlarmedSoFar(chain, T0, at(90))).toEqual([MANAGER, ADMIN]);
+    expect(rolesAlarmedSoFar(chain, T0, at(200))).toEqual([MANAGER, ADMIN, SUPER_ADMIN]);
+  });
+
+  it('counts a step a few seconds early, to cover clock drift between the services', () => {
+    const graceSeconds = ALARM_GRACE_MS / 1000;
+    expect(rolesAlarmedSoFar(chain, T0, at(60 - graceSeconds))).toEqual([MANAGER, ADMIN]);
+    expect(rolesAlarmedSoFar(chain, T0, at(60 - graceSeconds - 1))).toEqual([MANAGER]);
+  });
+
+  it('handles a step with several roles', () => {
+    expect(rolesAlarmedSoFar([step([MANAGER, ADMIN])], T0, T0).sort()).toEqual([ADMIN, MANAGER].sort());
+  });
+});
+
+describe('decideEscalatedAccept', () => {
+  const T0 = new Date('2026-12-03T10:00:00Z');
+  const at = (seconds: number) => new Date(T0.getTime() + seconds * 1000);
+  const config = (onlyOnceAlarmed: boolean, roles: UserRole[] = [MANAGER, ADMIN, SUPER_ADMIN]): AlertConfig =>
+    cfg(OUTLET, 30, [step([MANAGER], 60), step([ADMIN], 120), step([SUPER_ADMIN])], { roles, onlyOnceAlarmed });
+
+  it('never lets an outlet role accept, whatever the settings', () => {
+    expect(decideEscalatedAccept(STAFF, config(false), T0, at(500))).toEqual({ allowed: false, reason: 'ROLE_NOT_ALLOWED' });
+    expect(decideEscalatedAccept(BRANCH_MANAGER, config(true), T0, at(500))).toEqual({ allowed: false, reason: 'ROLE_NOT_ALLOWED' });
+  });
+
+  it('refuses a role that is not among the chosen ones', () => {
+    expect(decideEscalatedAccept(BUSINESS_HEAD, config(false), T0, at(5))).toEqual({ allowed: false, reason: 'ROLE_NOT_ALLOWED' });
+  });
+
+  describe('switch OFF — from the moment of escalation', () => {
+    it('lets every chosen role accept at once', () => {
+      for (const role of [MANAGER, ADMIN, SUPER_ADMIN]) {
+        expect(decideEscalatedAccept(role, config(false), T0, T0)).toEqual({ allowed: true });
+      }
+    });
+  });
+
+  describe('switch ON — only once the chain has alarmed them', () => {
+    it('lets only the Manager accept at first', () => {
+      expect(decideEscalatedAccept(MANAGER, config(true), T0, T0)).toEqual({ allowed: true });
+      expect(decideEscalatedAccept(ADMIN, config(true), T0, T0)).toEqual({ allowed: false, reason: 'NOT_YET_ALARMED' });
+    });
+
+    it('lets the Admin accept once step 2 has fired', () => {
+      expect(decideEscalatedAccept(ADMIN, config(true), T0, at(30))).toEqual({ allowed: false, reason: 'NOT_YET_ALARMED' });
+      expect(decideEscalatedAccept(ADMIN, config(true), T0, at(60))).toEqual({ allowed: true });
+    });
+
+    it('keeps earlier steps able to accept after later ones fire', () => {
+      expect(decideEscalatedAccept(MANAGER, config(true), T0, at(500))).toEqual({ allowed: true });
+    });
+
+    it('never holds Super Admin back, even before step 3', () => {
+      expect(decideEscalatedAccept(SUPER_ADMIN, config(true), T0, T0)).toEqual({ allowed: true });
+    });
+
+    it('refuses a chosen role that is not in the chain at all, as it can never be alarmed', () => {
+      const c = cfg(OUTLET, 30, [step([MANAGER])], { roles: [MANAGER, ADMIN, SUPER_ADMIN], onlyOnceAlarmed: true });
+      expect(decideEscalatedAccept(ADMIN, c, T0, at(100000))).toEqual({ allowed: false, reason: 'NOT_YET_ALARMED' });
+    });
+
+    it('treats an order with no escalation time as just escalated', () => {
+      expect(decideEscalatedAccept(MANAGER, config(true), null, T0)).toEqual({ allowed: true });
+      expect(decideEscalatedAccept(ADMIN, config(true), null, T0)).toEqual({ allowed: false, reason: 'NOT_YET_ALARMED' });
+    });
   });
 });
 

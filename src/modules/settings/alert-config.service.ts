@@ -18,9 +18,15 @@ export interface AlertConfigView extends AlertConfig {
   updatedAt: Date | null;
 }
 
+const cloneDefaultAccept = (): AlertConfig['escalationAccept'] => ({
+  roles: [...DEFAULT_ALERT_CONFIG.escalationAccept.roles],
+  onlyOnceAlarmed: DEFAULT_ALERT_CONFIG.escalationAccept.onlyOnceAlarmed,
+});
+
 const cloneDefault = (): AlertConfig => ({
   newOrder: { ...DEFAULT_ALERT_CONFIG.newOrder, roles: [...DEFAULT_ALERT_CONFIG.newOrder.roles] },
   escalation: DEFAULT_ALERT_CONFIG.escalation.map((s) => ({ ...s, roles: [...s.roles] })),
+  escalationAccept: cloneDefaultAccept(),
 });
 
 @Injectable()
@@ -60,12 +66,18 @@ export class AlertConfigService {
 
     const stage1 = rows.find((r) => r.stage === 'NEW_ORDER');
     const steps = rows.filter((r) => r.stage === 'ESCALATION');
+    // A configuration saved before accepting was configurable has no ACCEPT row;
+    // it simply takes the default rather than counting as invalid.
+    const acceptRow = rows.find((r) => r.stage === 'ACCEPT');
     const config: AlertConfig = {
       newOrder: {
         roles: parseRoles(stage1?.roles),
         escalateAfterSeconds: stage1?.waitSeconds ?? 0,
       },
       escalation: steps.map((r) => ({ roles: parseRoles(r.roles), waitSeconds: r.waitSeconds })),
+      escalationAccept: acceptRow
+        ? { roles: parseRoles(acceptRow.roles), onlyOnceAlarmed: !!acceptRow.onlyOnceAlarmed }
+        : cloneDefaultAccept(),
     };
 
     const errors = validateAlertConfig(config);
@@ -81,6 +93,8 @@ export class AlertConfigService {
   /** Replace the whole configuration. Rejects with every problem found, or saves it. */
   async update(dto: UpdateAlertConfigDto, actorId: string): Promise<AlertConfigView> {
     const last = dto.escalation.length - 1;
+    // Left out by an older dashboard: keep what is in force now.
+    const keptAccept = dto.escalationAccept ? null : (await this.load()).config.escalationAccept;
     const config: AlertConfig = {
       newOrder: {
         roles: [...dto.newOrder.roles],
@@ -92,6 +106,9 @@ export class AlertConfigService {
         roles: [...s.roles],
         waitSeconds: i === last ? 0 : s.waitSeconds,
       })),
+      escalationAccept: dto.escalationAccept
+        ? { roles: [...dto.escalationAccept.roles], onlyOnceAlarmed: dto.escalationAccept.onlyOnceAlarmed }
+        : keptAccept!,
     };
 
     const errors = validateAlertConfig(config);
@@ -105,6 +122,14 @@ export class AlertConfigService {
           position: 1,
           roles: JSON.stringify(config.newOrder.roles),
           waitSeconds: config.newOrder.escalateAfterSeconds,
+          updatedBy: actorId,
+        }),
+        m.create(AlertStep, {
+          stage: 'ACCEPT',
+          position: 1,
+          roles: JSON.stringify(config.escalationAccept.roles),
+          waitSeconds: 0,
+          onlyOnceAlarmed: config.escalationAccept.onlyOnceAlarmed,
           updatedBy: actorId,
         }),
         ...config.escalation.map((s, i) =>

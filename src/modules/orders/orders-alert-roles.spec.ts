@@ -72,7 +72,7 @@ describe('OrdersService — alertRoles on the live order.created event', () => {
     });
     await service.storeOrder({} as never, 'b1');
     expect(events.publish).toHaveBeenCalledTimes(1);
-    const [key, body] = events.publish.mock.calls[0] as [string, Record<string, unknown>];
+    const [key, body] = events.publish.mock.calls[0] as unknown as [string, Record<string, unknown>];
     expect(key).toBe('order.created');
     expect(body).not.toHaveProperty('alertRoles');
     expect(body).toMatchObject({ orderId: 'o1', branchId: 'b1', source: 'WEBSITE' });

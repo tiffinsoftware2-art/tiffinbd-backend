@@ -13,6 +13,7 @@ import type { OrderItemDto } from '../normalization/dto/order-item.dto';
 import type { AddOrderAddonDto } from './dto/add-order-addon.dto';
 import type { Order } from './entities/order.entity';
 import { OrdersRepository } from './orders.repository';
+import { assertNotLockedByEscalation } from './escalation-lock';
 
 const BRANCH_SCOPED_ROLES = new Set([UserRole.BRANCH_MANAGER, UserRole.STAFF]);
 
@@ -38,6 +39,7 @@ export class OrderAddonsService {
     if (BRANCH_SCOPED_ROLES.has(actor.role) && order.branchId && order.branchId !== actor.branchId) {
       throw new ForbiddenException('Order belongs to a different branch');
     }
+    assertNotLockedByEscalation(order, actor);
 
     const addon = await this.addons.getOrFail(dto.addonId);
     if (!addon.is_active) throw new BadRequestException('This add-on is not active');

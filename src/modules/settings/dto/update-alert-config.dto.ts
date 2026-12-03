@@ -3,9 +3,11 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsIn,
   IsInt,
   IsObject,
+  IsOptional,
   Max,
   Min,
   ValidateNested,
@@ -39,6 +41,15 @@ export class EscalationStepDto {
   waitSeconds: number;
 }
 
+export class EscalationAcceptDto {
+  @IsArray()
+  @IsIn(Object.values(UserRole), { each: true })
+  roles: UserRole[];
+
+  @IsBoolean()
+  onlyOnceAlarmed: boolean;
+}
+
 // Full replace, like every other settings section: the page submits the whole
 // configuration with one Save. A step's number is its position in the array.
 export class UpdateAlertConfigDto {
@@ -55,4 +66,12 @@ export class UpdateAlertConfigDto {
   @ValidateNested({ each: true })
   @Type(() => EscalationStepDto)
   escalation: EscalationStepDto[];
+
+  // Optional so an older dashboard that does not know about it can still save:
+  // when it is left out, the value already in force is kept.
+  @IsOptional()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => EscalationAcceptDto)
+  escalationAccept?: EscalationAcceptDto;
 }

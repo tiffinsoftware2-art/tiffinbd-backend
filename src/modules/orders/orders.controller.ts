@@ -87,6 +87,15 @@ export class OrdersController {
     return this.ordersService.createManualOrder(dto, actor);
   }
 
+  // Who may accept an escalated order — the roles the Super Admin chose, and
+  // whether a role must first have been alarmed. Any signed-in user may read it:
+  // the dashboard and the app use it to decide whether to show an Accept button
+  // (the backend still enforces it). MUST be declared before @Get(':id').
+  @Get('escalation-access')
+  getEscalationAccess() {
+    return this.ordersService.getEscalationAccess();
+  }
+
   @Get(':id')
   findOne(@Param('id') id: string, @CurrentUser() actor: JwtPayload) {
     return this.ordersService.findOne(id, actor);

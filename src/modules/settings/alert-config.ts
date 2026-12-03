@@ -9,7 +9,10 @@ import { BRANCH_BOUND_ROLES } from '../../common/permissions/permission-catalog'
  *   2. ESCALATION — once the order has escalated, an ordered chain of steps.
  *      Step 1 is alarmed straight away; if the escalated order is still not
  *      settled after that step's wait, step 2 is alarmed, and so on. The chain
- *      stops the moment the order is settled.
+ *      stops the moment the order is settled or accepted.
+ *   3. ACCEPTING AN ESCALATED ORDER — which roles may accept it, and whether a
+ *      role may do so only once the chain has alarmed it. Outlet roles can never
+ *      accept, or do anything else with, an escalated order.
  *
  * Roles, not outlets, are the only scope: outlet-bound roles (BRANCH_MANAGER,
  * STAFF) ring for their own outlet; every other role is branchless and rings
@@ -30,9 +33,22 @@ export interface EscalationStep {
   waitSeconds: number;
 }
 
+export interface EscalationAcceptConfig {
+  /** Roles that may accept an escalated order. SUPER_ADMIN is always among them. */
+  roles: UserRole[];
+  /**
+   * When true, a role may accept only once the escalation chain has alarmed it —
+   * if step 1 is the Manager, only the Manager can accept at first, and the Admin
+   * only once step 2 has fired. When false, every chosen role may accept from the
+   * moment the order escalates. Super Admin is never held back by this.
+   */
+  onlyOnceAlarmed: boolean;
+}
+
 export interface AlertConfig {
   newOrder: NewOrderConfig;
   escalation: EscalationStep[];
+  escalationAccept: EscalationAcceptConfig;
 }
 
 /**
@@ -58,6 +74,27 @@ export const MAX_STEP_WAIT_SECONDS = 1800;
 export const NEW_ORDER_REQUIRED_ROLES: UserRole[] = [...BRANCH_BOUND_ROLES];
 
 /**
+ * Roles that can be given the right to accept an escalated order: every role
+ * except the outlet ones. Super Admin is always on, so an escalated order can
+ * never be left with nobody able to take it.
+ */
+export const ESCALATION_ACCEPT_ALLOWED_ROLES: UserRole[] = [
+  UserRole.MANAGER,
+  UserRole.BUSINESS_HEAD,
+  UserRole.ADMIN,
+  UserRole.SUPER_ADMIN,
+];
+export const ESCALATION_ACCEPT_REQUIRED_ROLES: UserRole[] = [UserRole.SUPER_ADMIN];
+
+/**
+ * A step's alarm goes out a moment after the order is marked escalated, and the
+ * notification service and the backend keep their own clocks, so a role is
+ * treated as alarmed this much BEFORE its step's time. Without it a role could be
+ * refused in the instant its own alarm is ringing.
+ */
+export const ALARM_GRACE_MS = 3_000;
+
+/**
  * Today's behaviour, used whenever nothing has been saved: outlet staff and the
  * Manager ring when the order arrives, it escalates after 50s, and Super Admin,
  * Admin and Business Head are alarmed together. The 50s is only the number
@@ -77,6 +114,16 @@ export const DEFAULT_ALERT_CONFIG: AlertConfig = {
       waitSeconds: 0,
     },
   ],
+  // Manager and above — the roles that could already settle an escalated order.
+  escalationAccept: {
+    roles: [
+      UserRole.MANAGER,
+      UserRole.BUSINESS_HEAD,
+      UserRole.ADMIN,
+      UserRole.SUPER_ADMIN,
+    ],
+    onlyOnceAlarmed: false,
+  },
 };
 
 /** Roles split by how a device is matched: to one outlet, or to every outlet. */
@@ -168,5 +215,63 @@ export function validateAlertConfig(config: AlertConfig): string[] {
     }
   });
 
+  // ── accepting an escalated order ──
+  const accept = config.escalationAccept;
+  checkRoles('The roles that may accept an escalated order', accept.roles, errors);
+  if (accept.roles.some((r) => BRANCH_BOUND_ROLES.includes(r))) {
+    errors.push('Outlet roles can never accept an escalated order.');
+  }
+  const missingAccept = ESCALATION_ACCEPT_REQUIRED_ROLES.filter((r) => !accept.roles.includes(r));
+  if (missingAccept.length > 0) {
+    errors.push(
+      `Super Admin must always be able to accept an escalated order (${missingAccept.join(', ')} missing).`,
+    );
+  }
+
   return errors;
+}
+
+/**
+ * The roles the escalation chain has alarmed by `now`, given when the order
+ * escalated. Step 1 is alarmed at the moment of escalation, step k at the
+ * escalation plus every earlier step's wait. Worked out from the clock, not
+ * tracked, so the backend needs nothing from the notification service.
+ */
+export function rolesAlarmedSoFar(
+  escalation: EscalationStep[],
+  escalatedAt: Date,
+  now: Date,
+): UserRole[] {
+  const elapsedMs = now.getTime() - escalatedAt.getTime() + ALARM_GRACE_MS;
+  const alarmed = new Set<UserRole>();
+  let stepStartMs = 0;
+  for (const step of escalation) {
+    if (elapsedMs < stepStartMs) break;
+    step.roles.forEach((r) => alarmed.add(r));
+    stepStartMs += step.waitSeconds * 1000;
+  }
+  return [...alarmed];
+}
+
+export type AcceptDecision =
+  | { allowed: true }
+  | { allowed: false; reason: 'ROLE_NOT_ALLOWED' | 'NOT_YET_ALARMED' };
+
+/** May a user with this role accept an escalated order right now? */
+export function decideEscalatedAccept(
+  role: UserRole,
+  config: AlertConfig,
+  escalatedAt: Date | null,
+  now: Date,
+): AcceptDecision {
+  // Super Admin is never refused: nothing can strand an escalated order.
+  if (role === UserRole.SUPER_ADMIN) return { allowed: true };
+  if (!config.escalationAccept.roles.includes(role)) {
+    return { allowed: false, reason: 'ROLE_NOT_ALLOWED' };
+  }
+  if (config.escalationAccept.onlyOnceAlarmed) {
+    const alarmed = rolesAlarmedSoFar(config.escalation, escalatedAt ?? now, now);
+    if (!alarmed.includes(role)) return { allowed: false, reason: 'NOT_YET_ALARMED' };
+  }
+  return { allowed: true };
 }

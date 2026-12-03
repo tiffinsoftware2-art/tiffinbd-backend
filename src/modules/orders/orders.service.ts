@@ -48,6 +48,8 @@ import { OrdersGateway } from './orders.gateway';
 import { OrdersRepository } from './orders.repository';
 import { MailService } from '../settings/mail.service';
 import { AlertConfigService } from '../settings/alert-config.service';
+import { DEFAULT_ALERT_CONFIG, decideEscalatedAccept } from '../settings/alert-config';
+import { assertNotLockedByEscalation } from './escalation-lock';
 import { SettingsService } from '../settings/settings.service';
 import { UserRole } from '../../common/enums/user-role.enum';
 
@@ -352,6 +354,7 @@ export class OrdersService {
     }
     const order = await this.repo.findById(id);
     if (!order) throw new NotFoundException('Order not found');
+    assertNotLockedByEscalation(order, actor);
     // Order Completion — a completed order is frozen; see ADR-011.
     if (order.isCompleted) {
       throw new ConflictException('Completed orders cannot be updated');
@@ -583,12 +586,48 @@ export class OrdersService {
     ) {
       throw new ForbiddenException('Order belongs to a different branch');
     }
+    if (order.status === OrderStatus.ESCALATED) {
+      return this.acceptEscalatedOrder(order, actor);
+    }
     if (order.status !== OrderStatus.PENDING) {
       throw new ConflictException(
         'Order has already been accepted or escalated',
       );
     }
-    const saved = await this.repo.accept(order, actor.sub);
+    return this.finishAccept(order, actor, 'Order accepted');
+  }
+
+  /**
+   * Accepting an order that has already escalated. Only the roles the Super
+   * Admin chose may do it — and, if that switch is on, only once the escalation
+   * chain has alarmed them. Outlet roles never can. See settings/alert-config.ts.
+   */
+  private async acceptEscalatedOrder(order: Order, actor: JwtPayload): Promise<Order> {
+    assertNotLockedByEscalation(order, actor);
+    if (order.archivedAt) throw new ConflictException('Order is already archived');
+    if (order.isCompleted) throw new ConflictException('Order is already marked completed');
+    if (order.settledAt) throw new ConflictException('Order has already been settled');
+
+    // No config service (hand-built in tests) or an unreadable one: the default.
+    let config = DEFAULT_ALERT_CONFIG;
+    try {
+      config = (await this.alertConfig?.getConfig()) ?? DEFAULT_ALERT_CONFIG;
+    } catch {
+      /* keep the default */
+    }
+    const decision = decideEscalatedAccept(actor.role, config, order.escalatedAt, new Date());
+    if (!decision.allowed) {
+      throw new ForbiddenException(
+        decision.reason === 'ROLE_NOT_ALLOWED'
+          ? 'Your job title cannot accept an escalated order.'
+          : 'This escalated order has not reached you yet. You can accept it once you have been alarmed.',
+      );
+    }
+    return this.finishAccept(order, actor, 'Escalated order accepted');
+  }
+
+  private async finishAccept(order: Order, actor: JwtPayload, note: string): Promise<Order> {
+    const saved = await this.repo.accept(order, actor.sub, note);
     const payload = {
       orderId: saved.id,
       branchId: saved.branchId,
@@ -598,6 +637,16 @@ export class OrdersService {
     this.gateway.emit('order.accepted', payload, saved.branchId);
     void this.events.publish('order.accepted', payload);
     return saved;
+  }
+
+  async getEscalationAccess(): Promise<{ roles: string[]; onlyOnceAlarmed: boolean }> {
+    let accept = DEFAULT_ALERT_CONFIG.escalationAccept;
+    try {
+      accept = (await this.alertConfig?.getConfig())?.escalationAccept ?? accept;
+    } catch {
+      /* keep the default */
+    }
+    return { roles: [...accept.roles], onlyOnceAlarmed: accept.onlyOnceAlarmed };
   }
 
   async escalateOrder(id: string): Promise<Order> {
@@ -673,6 +722,7 @@ export class OrdersService {
     ) {
       throw new ForbiddenException('Order belongs to a different branch');
     }
+    assertNotLockedByEscalation(order, actor);
     if (order.isCompleted) {
       throw new ConflictException('Order is already marked completed');
     }
@@ -900,6 +950,7 @@ export class OrdersService {
     ) {
       throw new ForbiddenException('Order belongs to a different branch');
     }
+    assertNotLockedByEscalation(order, actor);
     if (order.archivedAt) {
       throw new ConflictException('Order is already archived');
     }

@@ -249,7 +249,7 @@ export class OrdersRepository {
     return this.orderRepo.save(order);
   }
 
-  async accept(order: Order, userId: string): Promise<Order> {
+  async accept(order: Order, userId: string, note = 'Order accepted'): Promise<Order> {
     order.status = OrderStatus.ACCEPTED;
     order.acceptedBy = userId;
     order.acceptedAt = new Date();
@@ -259,7 +259,7 @@ export class OrdersRepository {
         orderId: saved.id,
         status: OrderStatus.ACCEPTED,
         changedBy: userId,
-        note: 'Order accepted',
+        note,
       }),
     );
     return saved;
