@@ -618,16 +618,16 @@ export class OrdersService {
     }
     await this.applyPaymentIfAllowed(order, payment, actor);
     const saved = await this.repo.settle(order, actor.sub, actionTaken);
-    this.gateway.emit(
-      'order.settled',
-      {
-        orderId: saved.id,
-        branchId: saved.branchId,
-        settledBy: actor.sub,
-        settledAt: saved.settledAt!.toISOString(),
-      },
-      saved.branchId,
-    );
+    const settledPayload = {
+      orderId: saved.id,
+      branchId: saved.branchId,
+      settledBy: actor.sub,
+      settledAt: saved.settledAt!.toISOString(),
+    };
+    this.gateway.emit('order.settled', settledPayload, saved.branchId);
+    // The notification service steps through the escalation chain until the
+    // order is settled, and can only hear about it from the broker.
+    void this.events.publish('order.settled', settledPayload);
     return saved;
   }
 

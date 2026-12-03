@@ -68,25 +68,29 @@ export class DevicesController {
     return { tokens };
   }
 
-  // Alert ladder (see settings/alert-levels.ts). Called by tiffinbd-notification:
-  // the ladder once per order, then the devices for each step as it fires. The
-  // fixed lookups above stay in place and unchanged until that service has been
-  // moved over to these. Internal token, not JWT.
-  @Get('alert-levels')
+  // Alarm configuration (see settings/alert-config.ts). Called by
+  // tiffinbd-notification: the configuration once per order, then the devices for
+  // the roles it remembered as each alarm fires. The fixed lookups above stay in
+  // place and unchanged until that service has been moved over to these.
+  // Internal token, not JWT.
+  @Get('alert-config')
   @Public()
   @UseGuards(InternalServiceTokenGuard)
-  async getAlertLevels() {
-    return { levels: await this.devicesService.getAlertLadder() };
+  async getAlertConfig() {
+    return this.devicesService.getAlertConfig();
   }
 
-  @Get('level-tokens')
+  // Devices for a set of roles, e.g. ?roles=MANAGER,ADMIN&branchId=... — the
+  // notification service passes the roles it remembered for the order.
+  @Get('role-tokens')
   @Public()
   @UseGuards(InternalServiceTokenGuard)
-  async getLevelTokens(
-    @Query('level') level: string,
+  async getRoleTokens(
+    @Query('roles') roles: string,
     @Query('branchId') branchId?: string,
   ): Promise<{ tokens: string[] }> {
-    const tokens = await this.devicesService.getTokensForLevel(branchId ?? null, level);
+    const list = (roles ?? '').split(',').map((r) => r.trim()).filter(Boolean);
+    const tokens = await this.devicesService.getTokensForRoles(list, branchId ?? null);
     return { tokens };
   }
 

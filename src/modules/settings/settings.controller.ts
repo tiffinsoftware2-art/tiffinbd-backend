@@ -10,8 +10,8 @@ import {
 } from '@nestjs/common';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import type { JwtPayload } from '../auth/auth.service';
-import { UpdateAlertLevelsDto } from './dto/update-alert-levels.dto';
-import { AlertLevelsService } from './alert-levels.service';
+import { UpdateAlertConfigDto } from './dto/update-alert-config.dto';
+import { AlertConfigService } from './alert-config.service';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { UserRole } from '../../common/enums/user-role.enum';
 import { UpdateEscalationConfigDto } from './dto/update-escalation-config.dto';
@@ -28,7 +28,7 @@ export class SettingsController {
   constructor(
     private readonly settings: SettingsService,
     private readonly mail: MailService,
-    private readonly alertLevels: AlertLevelsService,
+    private readonly alertConfig: AlertConfigService,
   ) {}
 
   @Get('escalation')
@@ -55,22 +55,22 @@ export class SettingsController {
     }
   }
 
-  // Alert ladder: who is alerted for a new order, level by level, and who gets
-  // the final escalation. Anyone ADMIN+ may read it (the controller default);
-  // only the Super Admin may change it, because it decides who is woken for a
-  // missed order. The device lookups read it on every order, so a save applies
-  // to the next order that arrives; orders already waiting finish on the
-  // ladder they started with.
-  @Get('alert-levels')
-  getAlertLevels() {
-    return this.alertLevels.getView();
+  // Alarm configuration: who rings when an order arrives, and the ordered chain
+  // of who is alarmed after it escalates. Anyone ADMIN+ may read it (the
+  // controller default); only the Super Admin may change it, because it decides
+  // who is woken for a missed order. The notification service reads it for every
+  // order, so a save applies to the next order that arrives; orders already
+  // waiting finish on the configuration they started with.
+  @Get('alert-config')
+  getAlertConfig() {
+    return this.alertConfig.getView();
   }
 
-  @Audit('SETTINGS_ALERT_LEVELS_UPDATE', 'settings')
-  @Put('alert-levels')
+  @Audit('SETTINGS_ALERT_CONFIG_UPDATE', 'settings')
+  @Put('alert-config')
   @Roles(UserRole.SUPER_ADMIN)
-  updateAlertLevels(@Body() dto: UpdateAlertLevelsDto, @CurrentUser() actor: JwtPayload) {
-    return this.alertLevels.update(dto, actor.sub);
+  updateAlertConfig(@Body() dto: UpdateAlertConfigDto, @CurrentUser() actor: JwtPayload) {
+    return this.alertConfig.update(dto, actor.sub);
   }
 
   // Manual Order defaults (VAT%, delivery charge, platform fee).

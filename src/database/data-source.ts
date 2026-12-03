@@ -19,7 +19,7 @@ import { OrderCompletion } from '../modules/orders/entities/order-completion.ent
 import { Device } from '../modules/devices/entities/device.entity';
 import { EscalationConfig } from '../modules/settings/entities/escalation-config.entity';
 import { ManualOrderConfig } from '../modules/settings/entities/manual-order-config.entity';
-import { AlertLevel } from '../modules/settings/entities/alert-level.entity';
+import { AlertStep } from '../modules/settings/entities/alert-step.entity';
 import { AuditLog } from '../modules/audit/entities/audit-log.entity';
 import { Addon } from '../modules/addons/entities/addon.entity';
 import { PlatformMenuItem } from '../modules/platform-menu/entities/platform-menu-item.entity';
@@ -63,7 +63,7 @@ export const AppDataSource = new DataSource({
     Device,
     EscalationConfig,
     ManualOrderConfig,
-    AlertLevel,
+    AlertStep,
     AuditLog,
     PlatformMenuItem,
     MenuItemImage,

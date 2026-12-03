@@ -1,15 +1,14 @@
 import { Injectable } from '@nestjs/common';
 import { BadRequestException } from '@nestjs/common';
 import { UserRole } from '../../common/enums/user-role.enum';
-import { AlertLevelConfig } from '../settings/alert-levels';
-import { AlertLevelsService } from '../settings/alert-levels.service';
+import { AlertConfigService, AlertConfigView } from '../settings/alert-config.service';
 import { DevicesRepository } from './devices.repository';
 
 @Injectable()
 export class DevicesService {
   constructor(
     private readonly repo: DevicesRepository,
-    private readonly alertLevels: AlertLevelsService,
+    private readonly alertConfig: AlertConfigService,
   ) {}
 
   async register(
@@ -38,43 +37,30 @@ export class DevicesService {
     return this.repo.findEscalationAlertTokens();
   }
 
-  /** The alert ladder in force — read by tiffinbd-notification once per order. */
-  async getAlertLadder(): Promise<AlertLevelConfig[]> {
-    return this.alertLevels.getLevels();
+  /** The alarm configuration in force — read by tiffinbd-notification once per order. */
+  async getAlertConfig(): Promise<AlertConfigView> {
+    return this.alertConfig.getView();
   }
 
   /**
-   * Devices for one step of the alert ladder.
+   * Devices for a set of roles. The notification service sends the roles it
+   * remembered for THIS order when it started, rather than asking for "whoever
+   * is on step 2 today", so changing the configuration on the dashboard never
+   * changes who is alarmed for an order that is already in flight.
    *
-   *   level = "1".."n-1"  the roles on that (non-final) level
-   *   level = "all"       every non-final level together — the audience for the
-   *                       STOP push, so anyone who may have been told to ring is
-   *                       also told to stop (same reasoning as ADR-015)
-   *   level = "final"     the final escalation level's roles
-   *
-   * `branchId` scopes outlet-bound roles to one outlet; it is not needed for
-   * "final", whose roles are never outlet-bound.
+   * `branchId` scopes outlet-bound roles (BRANCH_MANAGER, STAFF) to one outlet;
+   * every other role matches all outlets. Roles are checked against UserRole so
+   * a typo is a 400, not a silently empty list.
    */
-  async getTokensForLevel(branchId: string | null, level: string): Promise<string[]> {
-    const ladder = await this.alertLevels.getLevels();
-    const nonFinal = ladder.slice(0, -1);
-
-    let roles: UserRole[];
-    if (level === 'final') {
-      roles = ladder[ladder.length - 1].roles;
-    } else if (level === 'all') {
-      roles = [...new Set(nonFinal.flatMap((l) => l.roles))];
-    } else {
-      const n = Number(level);
-      if (!Number.isInteger(n) || n < 1 || n > nonFinal.length) {
-        throw new BadRequestException(
-          `level must be "all", "final" or a number from 1 to ${nonFinal.length}`,
-        );
-      }
-      roles = nonFinal[n - 1].roles;
+  async getTokensForRoles(roles: string[], branchId: string | null): Promise<string[]> {
+    const valid = new Set<string>(Object.values(UserRole));
+    const unknown = roles.filter((r) => !valid.has(r));
+    if (roles.length === 0 || unknown.length > 0) {
+      throw new BadRequestException(
+        unknown.length > 0 ? `unknown role(s): ${unknown.join(', ')}` : 'roles must not be empty',
+      );
     }
-
-    return this.repo.findTokensForRoles(branchId, roles);
+    return this.repo.findTokensForRoles(branchId, roles as UserRole[]);
   }
 
   async removeExpiredToken(fcmToken: string): Promise<void> {

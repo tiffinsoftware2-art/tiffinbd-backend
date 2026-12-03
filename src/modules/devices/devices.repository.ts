@@ -7,7 +7,7 @@ import {
   GLOBAL_ORDER_ALERT_ROLES,
   UserRole,
 } from '../../common/enums/user-role.enum';
-import { splitRolesByScope } from '../settings/alert-levels';
+import { splitRolesByScope } from '../settings/alert-config';
 
 @Injectable()
 export class DevicesRepository {
@@ -93,13 +93,13 @@ export class DevicesRepository {
   }
 
   /**
-   * FCM tokens for a set of roles — the lookup behind the alert ladder.
+   * FCM tokens for a set of roles — the lookup behind the alarm configuration.
    *
    * Outlet-bound roles (BRANCH_MANAGER, STAFF) match the devices of `branchId`
    * only; every other role is branchless and matches all branches. A device row
    * whose user no longer resolves still counts as an outlet device, exactly as
    * in findOrderAlertTokens above (LEFT JOIN, and `devices` has no FK on
-   * user_id), so the default ladder reaches the same devices that query does.
+   * user_id), so the default configuration reaches the same devices that query does.
    *
    * Returns [] when no arm applies — notably an outlet-only role set with no
    * `branchId` — rather than building an `IN ()`, which is not valid SQL.
