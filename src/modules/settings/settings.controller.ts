@@ -62,13 +62,14 @@ export class SettingsController {
   // order, so a save applies to the next order that arrives; orders already
   // waiting finish on the configuration they started with.
   @Get('alert-config')
+  @Permission('alarms', PermissionLevel.VIEW, { orMinRole: UserRole.ADMIN })
   getAlertConfig() {
     return this.alertConfig.getView();
   }
 
   @Audit('SETTINGS_ALERT_CONFIG_UPDATE', 'settings')
   @Put('alert-config')
-  @Roles(UserRole.SUPER_ADMIN)
+  @Permission('alarms', PermissionLevel.EDIT)
   updateAlertConfig(@Body() dto: UpdateAlertConfigDto, @CurrentUser() actor: JwtPayload) {
     return this.alertConfig.update(dto, actor.sub);
   }

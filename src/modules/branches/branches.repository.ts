@@ -59,6 +59,12 @@ export class BranchesRepository {
       ['devices', 'devices', 'branch_id'],
       ['orders', 'orders', 'branchId'],
       ['platform outlets', 'platform_outlets', 'branchId'],
+      ['inventory transfers', 'inventory_transfers', 'branch_id'],
+      ['stock entries', 'branch_stock_movements', 'branch_id'],
+      ['core items', 'branch_core_items', 'branch_id'],
+      ['kitchen deliveries', 'kitchen_transfers', 'branch_id'],
+      ['outlet transfers sent', 'branch_transfers', 'from_branch_id'],
+      ['outlet transfers received', 'branch_transfers', 'to_branch_id'],
     ];
     const out: Record<string, number> = {};
     for (const [label, table, column] of targets) {

@@ -15,6 +15,7 @@ import { OrderEditHistory } from '../modules/orders/entities/order-edit-history.
 import { OrderDeleteRequest } from '../modules/orders/entities/order-delete-request.entity';
 import { PaymentChangeRequest } from '../modules/orders/entities/payment-change-request.entity';
 import { Customer } from '../modules/customers/entities/customer.entity';
+import { PlatformCommission } from '../modules/profit/platform-commission.entity';
 import { OrderCompletion } from '../modules/orders/entities/order-completion.entity';
 import { Device } from '../modules/devices/entities/device.entity';
 import { EscalationConfig } from '../modules/settings/entities/escalation-config.entity';
@@ -29,6 +30,32 @@ import { SiteVideo } from '../modules/cms/entities/site-video.entity';
 import { SalesImportBatch } from '../modules/sales-import/entities/sales-import-batch.entity';
 import { RolePermission } from '../modules/permissions/entities/role-permission.entity';
 import { PlatformMenuItemImage } from '../modules/platform-menu/entities/platform-menu-item-image.entity';
+import { InventoryUnit } from '../modules/inventory/entities/inventory-unit.entity';
+import { InventoryCategory } from '../modules/inventory/entities/inventory-category.entity';
+import {
+  KitchenProduction,
+  KitchenProductionInput,
+  KitchenReceipt,
+  KitchenRecipeLine,
+  KitchenStock,
+  KitchenTransfer,
+} from '../modules/inventory/entities/kitchen.entities';
+import { InventoryItem } from '../modules/inventory/entities/inventory-item.entity';
+import { InventoryPurchase } from '../modules/inventory/entities/inventory-purchase.entity';
+import { InventoryTransfer } from '../modules/inventory/entities/inventory-transfer.entity';
+import { BranchStock } from '../modules/inventory/entities/branch-stock.entity';
+import { BranchTransfer } from '../modules/inventory/entities/branch-transfer.entity';
+import {
+  BranchItemLevel,
+  RefillRequest,
+} from '../modules/inventory/entities/stock-levels.entities';
+import { BranchStockMovement } from '../modules/inventory/entities/branch-stock-movement.entity';
+import { CoreItem } from '../modules/core-items/entities/core-item.entity';
+import { CoreItemIngredient } from '../modules/core-items/entities/core-item-ingredient.entity';
+import { MenuItemComponent } from '../modules/core-items/entities/menu-item-component.entity';
+import { BranchCoreItem } from '../modules/core-items/entities/branch-core-item.entity';
+import { OrderCoreItem } from '../modules/core-items/entities/order-core-item.entity';
+import { PlatformMenuItemComponent } from '../modules/core-items/entities/platform-menu-item-component.entity';
 
 // Standalone DataSource for the TypeORM CLI (migration:generate/run/revert —
 // see ADR-008). NOT used by the running app — app.module.ts's
@@ -60,6 +87,7 @@ export const AppDataSource = new DataSource({
     PaymentChangeRequest,
     Customer,
     OrderCompletion,
+    PlatformCommission,
     Device,
     EscalationConfig,
     ManualOrderConfig,
@@ -73,6 +101,28 @@ export const AppDataSource = new DataSource({
     SalesImportBatch,
     RolePermission,
     PlatformMenuItemImage,
+    InventoryUnit,
+    InventoryCategory,
+    KitchenRecipeLine,
+    KitchenStock,
+    KitchenReceipt,
+    KitchenProduction,
+    KitchenProductionInput,
+    KitchenTransfer,
+    InventoryItem,
+    InventoryPurchase,
+    InventoryTransfer,
+    BranchStock,
+    BranchStockMovement,
+    BranchTransfer,
+    BranchItemLevel,
+    RefillRequest,
+    CoreItem,
+    CoreItemIngredient,
+    MenuItemComponent,
+    BranchCoreItem,
+    OrderCoreItem,
+    PlatformMenuItemComponent,
   ],
   migrations: [__dirname + '/migrations/*.{ts,js}'],
   // Always false, even in development — this DataSource is only ever used

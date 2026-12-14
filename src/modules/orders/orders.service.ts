@@ -48,6 +48,7 @@ import { OrdersGateway } from './orders.gateway';
 import { OrdersRepository } from './orders.repository';
 import { MailService } from '../settings/mail.service';
 import { AlertConfigService } from '../settings/alert-config.service';
+import { OrderStockService } from '../core-items/order-stock.service';
 import { DEFAULT_ALERT_CONFIG, decideEscalatedAccept } from '../settings/alert-config';
 import { assertNotLockedByEscalation } from './escalation-lock';
 import { SettingsService } from '../settings/settings.service';
@@ -235,6 +236,9 @@ export class OrdersService {
     // Optional so the many places that build this service by hand (tests) keep
     // working; with no config the live event simply carries no `alertRoles`.
     @Optional() private readonly alertConfig?: AlertConfigService,
+    // Takes / puts back branch stock as orders are completed, un-completed,
+    // archived and un-archived. Optional for the same reason as alertConfig.
+    @Optional() private readonly orderStock?: OrderStockService,
   ) {}
 
   async storeOrder(
@@ -751,6 +755,8 @@ export class OrdersService {
     order.isCompleted = true;
     order.completedAt = completion.completedAt;
     order.completedBy = completion.completedBy;
+    // Take the order's ingredients from its branch's stock (never blocks).
+    await this.orderStock?.consumeSafely(order.id, actor.sub);
     this.emitOrderCompleted(order);
     return order;
   }
@@ -916,6 +922,8 @@ export class OrdersService {
       dto.reason,
       dto.customReason ?? null,
     );
+    // An archived order no longer uses stock: put it back.
+    await this.orderStock?.restoreSafely(order.id);
     this.emitOrderArchived(saved);
     return saved;
   }
@@ -929,6 +937,9 @@ export class OrdersService {
       throw new ConflictException('Order is not archived');
     }
     const saved = await this.repo.unarchive(order, actor.sub);
+    // A completed order brought back takes its stock again.
+    if (order.isCompleted)
+      await this.orderStock?.consumeSafely(order.id, actor.sub);
     this.emitOrderUnarchived(saved);
     return saved;
   }
@@ -1117,6 +1128,8 @@ export class OrdersService {
       throw new ConflictException('Order is archived');
     }
     await this.repo.uncompleteOrder(order, actor.sub);
+    // No longer completed: put its stock back.
+    await this.orderStock?.restoreSafely(order.id);
     order.isCompleted = false;
     order.completedAt = null;
     order.completedBy = null;

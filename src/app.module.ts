@@ -18,6 +18,7 @@ import { OrderEditHistory } from './modules/orders/entities/order-edit-history.e
 import { OrderDeleteRequest } from './modules/orders/entities/order-delete-request.entity';
 import { PaymentChangeRequest } from './modules/orders/entities/payment-change-request.entity';
 import { Customer } from './modules/customers/entities/customer.entity';
+import { PlatformCommission } from './modules/profit/platform-commission.entity';
 import { OrderCompletion } from './modules/orders/entities/order-completion.entity';
 import { Device } from './modules/devices/entities/device.entity';
 import { EscalationConfig } from './modules/settings/entities/escalation-config.entity';
@@ -47,12 +48,41 @@ import { CmsModule } from './modules/cms/cms.module';
 import { OrdersModule } from './modules/orders/orders.module';
 import { UsersModule } from './modules/users/users.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
+import { ProfitModule } from './modules/profit/profit.module';
 import { ReportsModule } from './modules/reports/reports.module';
 import { SalesImportBatch } from './modules/sales-import/entities/sales-import-batch.entity';
 import { SalesImportModule } from './modules/sales-import/sales-import.module';
 import { RolePermission } from './modules/permissions/entities/role-permission.entity';
 import { PlatformMenuItemImage } from './modules/platform-menu/entities/platform-menu-item-image.entity';
 import { PermissionsModule } from './modules/permissions/permissions.module';
+import { InventoryUnit } from './modules/inventory/entities/inventory-unit.entity';
+import { InventoryCategory } from './modules/inventory/entities/inventory-category.entity';
+import {
+  KitchenProduction,
+  KitchenProductionInput,
+  KitchenReceipt,
+  KitchenRecipeLine,
+  KitchenStock,
+  KitchenTransfer,
+} from './modules/inventory/entities/kitchen.entities';
+import { InventoryItem } from './modules/inventory/entities/inventory-item.entity';
+import { InventoryPurchase } from './modules/inventory/entities/inventory-purchase.entity';
+import { InventoryTransfer } from './modules/inventory/entities/inventory-transfer.entity';
+import { BranchStock } from './modules/inventory/entities/branch-stock.entity';
+import { BranchTransfer } from './modules/inventory/entities/branch-transfer.entity';
+import {
+  BranchItemLevel,
+  RefillRequest,
+} from './modules/inventory/entities/stock-levels.entities';
+import { BranchStockMovement } from './modules/inventory/entities/branch-stock-movement.entity';
+import { CoreItem } from './modules/core-items/entities/core-item.entity';
+import { CoreItemIngredient } from './modules/core-items/entities/core-item-ingredient.entity';
+import { MenuItemComponent } from './modules/core-items/entities/menu-item-component.entity';
+import { BranchCoreItem } from './modules/core-items/entities/branch-core-item.entity';
+import { OrderCoreItem } from './modules/core-items/entities/order-core-item.entity';
+import { PlatformMenuItemComponent } from './modules/core-items/entities/platform-menu-item-component.entity';
+import { InventoryModule } from './modules/inventory/inventory.module';
+import { CoreItemsModule } from './modules/core-items/core-items.module';
 
 @Module({
   imports: [
@@ -84,6 +114,7 @@ import { PermissionsModule } from './modules/permissions/permissions.module';
           PaymentChangeRequest,
           Customer,
           OrderCompletion,
+          PlatformCommission,
           Device,
           EscalationConfig,
           ManualOrderConfig,
@@ -97,6 +128,28 @@ import { PermissionsModule } from './modules/permissions/permissions.module';
           SalesImportBatch,
           RolePermission,
           PlatformMenuItemImage,
+          InventoryUnit,
+          InventoryCategory,
+          KitchenRecipeLine,
+          KitchenStock,
+          KitchenReceipt,
+          KitchenProduction,
+          KitchenProductionInput,
+          KitchenTransfer,
+          InventoryItem,
+          InventoryPurchase,
+          InventoryTransfer,
+          BranchStock,
+          BranchStockMovement,
+          BranchTransfer,
+          BranchItemLevel,
+          RefillRequest,
+          CoreItem,
+          CoreItemIngredient,
+          MenuItemComponent,
+          BranchCoreItem,
+          OrderCoreItem,
+          PlatformMenuItemComponent,
         ],
         // Always off — including local/test. Schema changes must go through
         // committed migrations (see ADR-008) so drift shows up in dev, not
@@ -121,9 +174,12 @@ import { PermissionsModule } from './modules/permissions/permissions.module';
     DevicesModule,
     SettingsModule,
     AnalyticsModule,
+    ProfitModule,
     ReportsModule,
     SalesImportModule,
     PermissionsModule,
+    InventoryModule,
+    CoreItemsModule,
     AuditModule,
   ],
   providers: [

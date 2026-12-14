@@ -93,6 +93,15 @@ export const PERMISSION_AREAS: PermissionArea[] = [
     defaults: d(VIEW, VIEW, VIEW, VIEW, OFF),
   },
   {
+    key: 'profit',
+    label: 'Profit',
+    description:
+      'Approximate profit of completed orders: what customers paid, minus the platform’s commission, minus the ingredients used, with Foodpanda, Pathao and Foodi apart from the normal menu. Edit also lets them set each platform’s commission %. Branch Manager only sees their own branch.',
+    levels: ALL3,
+    branchRoleMax: VIEW,
+    defaults: d(VIEW, VIEW, OFF, OFF, OFF),
+  },
+  {
     key: 'menu',
     label: 'Menu Management',
     description:
@@ -116,6 +125,104 @@ export const PERMISSION_AREAS: PermissionArea[] = [
     levels: ALL3,
     branchRoleMax: VIEW,
     defaults: d(EDIT, OFF, OFF, OFF, OFF),
+  },
+  {
+    key: 'inventory',
+    label: 'Inventory',
+    description:
+      'Central inventory: the item list (default quantity and price) and purchases that add stock.',
+    levels: ALL3,
+    branchRoleMax: OFF,
+    defaults: d(EDIT, OFF, OFF, OFF, OFF),
+  },
+  {
+    key: 'inventory_transfers',
+    label: 'Inventory → Transfers & Outlet stock',
+    description:
+      'Sending stock from central to outlets, and the Outlet stock tab. Also needs access to the Inventory page.',
+    levels: ALL3,
+    branchRoleMax: OFF,
+    defaults: d(EDIT, OFF, OFF, OFF, OFF),
+  },
+  {
+    key: 'inventory_refills',
+    label: 'Inventory → Refill requests',
+    description:
+      'Central handling of outlet refill requests (send or reject). Also needs access to the Inventory page.',
+    levels: ALL3,
+    branchRoleMax: OFF,
+    defaults: d(EDIT, OFF, OFF, OFF, OFF),
+  },
+  {
+    key: 'inventory_reorder',
+    label: 'Inventory → Reorder (ROL/ROQ)',
+    description:
+      'Seeing the reorder report (what is low and what to order). Changing an item’s level or quantity is part of Inventory. Also needs access to the Inventory page.',
+    levels: [OFF, VIEW],
+    branchRoleMax: OFF,
+    defaults: d(VIEW, OFF, OFF, OFF, OFF),
+  },
+  {
+    key: 'kitchen',
+    label: 'Central Kitchen',
+    description:
+      'Central Kitchen (D): opening the page, the stock and history, and raw materials received from central. The rows below control the rest.',
+    levels: ALL3,
+    branchRoleMax: OFF,
+    defaults: d(EDIT, VIEW, VIEW, OFF, OFF),
+  },
+  {
+    key: 'kitchen_recipes',
+    label: 'Kitchen → Final products & recipes',
+    description:
+      'Create and edit final products and their recipes. Also needs access to the Central Kitchen page.',
+    levels: ALL3,
+    branchRoleMax: OFF,
+    defaults: d(EDIT, VIEW, VIEW, OFF, OFF),
+  },
+  {
+    key: 'kitchen_production',
+    label: 'Kitchen → Making batches',
+    description:
+      'Record and undo production batches. Also needs access to the Central Kitchen page.',
+    levels: ALL3,
+    branchRoleMax: OFF,
+    defaults: d(EDIT, VIEW, VIEW, OFF, OFF),
+  },
+  {
+    key: 'kitchen_send',
+    label: 'Kitchen → Sending to outlets',
+    description:
+      'Send final products to outlets and undo sends. Also needs access to the Central Kitchen page.',
+    levels: ALL3,
+    branchRoleMax: OFF,
+    defaults: d(EDIT, VIEW, VIEW, OFF, OFF),
+  },
+  {
+    key: 'branch_stock',
+    label: 'Branch Stock',
+    description:
+      'Each branch’s own stock: buy locally, record usage, stock counts. Branch Manager and Staff only see their own branch.',
+    levels: ALL3,
+    branchRoleMax: EDIT,
+    defaults: d(EDIT, VIEW, VIEW, EDIT, OFF),
+  },
+  {
+    key: 'stock_report',
+    label: 'Stock Report',
+    description:
+      'Opening, bought, sent, sold and closing stock with its worth. Branch Manager only sees their own branch.',
+    levels: [OFF, VIEW],
+    branchRoleMax: VIEW,
+    defaults: d(VIEW, VIEW, VIEW, VIEW, OFF),
+  },
+  {
+    key: 'core_items',
+    label: 'Core Items',
+    description: 'The list of core food items.',
+    levels: ALL3,
+    branchRoleMax: VIEW,
+    defaults: d(EDIT, VIEW, VIEW, OFF, OFF),
   },
   {
     key: 'branches',
@@ -187,6 +294,24 @@ export const PERMISSION_AREAS: PermissionArea[] = [
     label: 'Website CMS',
     description: 'Slides and videos on the public website.',
     levels: [OFF, EDIT],
+    branchRoleMax: OFF,
+    defaults: d(OFF, OFF, OFF, OFF, OFF),
+  },
+  {
+    key: 'alarms',
+    label: 'Alarms',
+    description:
+      'Who rings for a new order, the escalation chain and who may accept an escalated order. Off for everyone except Super Admin unless you turn it on.',
+    levels: ALL3,
+    branchRoleMax: OFF,
+    defaults: d(OFF, OFF, OFF, OFF, OFF),
+  },
+  {
+    key: 'information',
+    label: 'Information',
+    description:
+      'The guide to the reports and to who can do what. Off for everyone except Super Admin unless you turn it on.',
+    levels: [OFF, VIEW],
     branchRoleMax: OFF,
     defaults: d(OFF, OFF, OFF, OFF, OFF),
   },

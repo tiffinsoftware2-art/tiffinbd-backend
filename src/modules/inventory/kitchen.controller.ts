@@ -1,0 +1,132 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+} from '@nestjs/common';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { Permission } from '../../common/decorators/permission.decorator';
+import { PermissionLevel } from '../../common/permissions/permission-catalog';
+import { Audit } from '../audit/audit.decorator';
+import type { JwtPayload } from '../auth/auth.service';
+import {
+  CreateFinalProductDto,
+  KitchenProduceDto,
+  KitchenReceiveDto,
+  KitchenSendDto,
+  UpdateFinalProductDto,
+} from './dto/kitchen.dto';
+import { KitchenService } from './kitchen.service';
+
+// Central Kitchen (D). Access per job title on the Permissions page
+// ('kitchen' area).
+@Controller('api/v1/kitchen')
+export class KitchenController {
+  constructor(private readonly kitchen: KitchenService) {}
+
+  @Get('stock')
+  @Permission('kitchen', PermissionLevel.VIEW)
+  stock() {
+    return this.kitchen.stock();
+  }
+
+  // Units (for a new final product) and active outlets (to send to).
+  @Get('units')
+  @Permission('kitchen', PermissionLevel.VIEW)
+  units() {
+    return this.kitchen.units();
+  }
+
+  @Get('outlets')
+  @Permission('kitchen', PermissionLevel.VIEW)
+  outlets() {
+    return this.kitchen.outlets();
+  }
+
+  @Get('raw-options')
+  @Permission('kitchen', PermissionLevel.VIEW)
+  rawOptions() {
+    return this.kitchen.rawOptions();
+  }
+
+  @Get('history')
+  @Permission('kitchen', PermissionLevel.VIEW)
+  history(@Query('limit') limit?: string) {
+    const n = limit ? parseInt(limit, 10) : undefined;
+    return this.kitchen.history({ limit: Number.isFinite(n) ? n : undefined });
+  }
+
+  // ── Final products ──
+  @Get('products')
+  @Permission('kitchen', PermissionLevel.VIEW)
+  products() {
+    return this.kitchen.listFinalProducts();
+  }
+
+  @Audit('KITCHEN_PRODUCT_CREATE', 'inventory_item')
+  @Post('products')
+  @Permission('kitchen_recipes', PermissionLevel.EDIT)
+  createProduct(@Body() dto: CreateFinalProductDto) {
+    return this.kitchen.createFinalProduct(dto);
+  }
+
+  @Audit('KITCHEN_PRODUCT_UPDATE', 'inventory_item')
+  @Patch('products/:id')
+  @Permission('kitchen_recipes', PermissionLevel.EDIT)
+  updateProduct(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateFinalProductDto,
+  ) {
+    return this.kitchen.updateFinalProduct(id, dto);
+  }
+
+  // ── Central → kitchen ──
+  @Audit('KITCHEN_RECEIVE', 'kitchen_receipt')
+  @Post('receipts')
+  @Permission('kitchen', PermissionLevel.EDIT)
+  receive(@Body() dto: KitchenReceiveDto, @CurrentUser() user: JwtPayload) {
+    return this.kitchen.receive(dto, user?.sub ?? null);
+  }
+
+  @Audit('KITCHEN_RECEIVE_DELETE', 'kitchen_receipt')
+  @Delete('receipts/:id')
+  @Permission('kitchen', PermissionLevel.EDIT)
+  removeReceipt(@Param('id', ParseUUIDPipe) id: string) {
+    return this.kitchen.removeReceipt(id);
+  }
+
+  // ── Make ──
+  @Audit('KITCHEN_PRODUCE', 'kitchen_production')
+  @Post('productions')
+  @Permission('kitchen_production', PermissionLevel.EDIT)
+  produce(@Body() dto: KitchenProduceDto, @CurrentUser() user: JwtPayload) {
+    return this.kitchen.produce(dto, user?.sub ?? null);
+  }
+
+  @Audit('KITCHEN_PRODUCE_UNDO', 'kitchen_production')
+  @Delete('productions/:id')
+  @Permission('kitchen_production', PermissionLevel.EDIT)
+  removeProduction(@Param('id', ParseUUIDPipe) id: string) {
+    return this.kitchen.removeProduction(id);
+  }
+
+  // ── Kitchen → outlets ──
+  @Audit('KITCHEN_SEND', 'kitchen_transfer')
+  @Post('transfers')
+  @Permission('kitchen_send', PermissionLevel.EDIT)
+  send(@Body() dto: KitchenSendDto, @CurrentUser() user: JwtPayload) {
+    return this.kitchen.send(dto, user?.sub ?? null);
+  }
+
+  @Audit('KITCHEN_SEND_DELETE', 'kitchen_transfer')
+  @Delete('transfers/:id')
+  @Permission('kitchen_send', PermissionLevel.EDIT)
+  removeTransfer(@Param('id', ParseUUIDPipe) id: string) {
+    return this.kitchen.removeTransfer(id);
+  }
+}

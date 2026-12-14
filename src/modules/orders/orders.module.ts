@@ -15,6 +15,7 @@ import { Customer } from '../customers/entities/customer.entity';
 import { PaymentChangeController } from './payment-change.controller';
 import { PaymentChangeService } from './payment-change.service';
 import { AddonsModule } from '../addons/addons.module';
+import { CoreItemsModule } from '../core-items/core-items.module';
 import { OrderAddonsController } from './order-addons.controller';
 import { OrderAddonsService } from './order-addons.service';
 import { OrdersController } from './orders.controller';
@@ -39,6 +40,7 @@ import { OrdersService } from './orders.service';
     AuthModule,
     SettingsModule,
     AddonsModule,
+    CoreItemsModule,
   ],
   controllers: [OrdersController, PaymentChangeController, OrderAddonsController],
   providers: [OrdersService, OrdersRepository, OrdersGateway, PaymentChangeService, OrderAddonsService],

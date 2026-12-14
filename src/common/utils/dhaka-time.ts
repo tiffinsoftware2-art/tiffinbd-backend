@@ -43,6 +43,13 @@ export function toDhakaDateStr(d: Date = new Date()): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: DHAKA_TZ }).format(d);
 }
 
+// Default purchase invoice number: the Dhaka date as DDMMYYYY (14 Dec 2026 →
+// "14122026"). Used when no invoice number is typed.
+export function defaultInvoiceNo(d: Date = new Date()): string {
+  const [y, m, day] = toDhakaDateStr(d).split('-');
+  return `${day}${m}${y}`;
+}
+
 // SQL fragment: shifts a datetime column by +6h before extracting a
 // calendar day/hour, so DATE()/HOUR() (and BETWEEN comparisons against
 // Dhaka-calendar-day boundary strings) reflect the Dhaka wall-clock moment
