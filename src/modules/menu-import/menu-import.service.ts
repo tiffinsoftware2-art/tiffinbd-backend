@@ -6,7 +6,7 @@ import { MenuCategory } from '../menu/entities/menu-category.entity';
 import { MenuItem } from '../menu/entities/menu-item.entity';
 import { PlatformMenuItem } from '../platform-menu/entities/platform-menu-item.entity';
 import { PLATFORM_MENU_SOURCES, PlatformMenuSource } from '../platform-menu/platform-menu.constants';
-import { MAX_IMPORT_BYTES, ParsedRow, parseSheet, readWorkbook } from './menu-import.parser';
+import { buildExport, MAX_IMPORT_BYTES, ParsedRow, parseSheet, readWorkbook } from './menu-import.parser';
 
 export type ImportAction = 'create' | 'update' | 'unchanged' | 'error';
 
@@ -49,6 +49,33 @@ export class MenuImportService {
     @InjectRepository(MenuCategory) private readonly categories: Repository<MenuCategory>,
     @InjectRepository(PlatformMenuItem) private readonly platformItems: Repository<PlatformMenuItem>,
   ) {}
+
+  // The current menu as an Excel file, in the import's own columns.
+  async export(target: string): Promise<Buffer> {
+    if (target === 'WEBSITE') {
+      const items = await this.items.find({ relations: { category: true }, order: { serial: 'DESC', name: 'ASC' } });
+      return buildExport('TiffinBD website menu', items.map((i) => ({
+        name: i.name,
+        price: Number(i.price),
+        category: i.category?.name ?? '',
+        description: i.description ?? '',
+        serial: i.serial,
+        images: i.images ?? [],
+        popular: i.is_popular,
+      })), false);
+    }
+    if (!(PLATFORM_MENU_SOURCES as readonly string[]).includes(target)) {
+      throw new BadRequestException(`target must be WEBSITE or one of: ${PLATFORM_MENU_SOURCES.join(', ')}`);
+    }
+    const items = await this.platformItems.find({ where: { platform: target as PlatformMenuSource }, order: { serial: 'DESC', name: 'ASC' } });
+    return buildExport(`TiffinBD ${target} menu`, items.map((i) => ({
+      name: i.name,
+      price: Number(i.price),
+      category: i.category ?? '',
+      serial: i.serial,
+      available: i.is_active,
+    })), true);
+  }
 
   async run(target: string, file: UploadedFile | undefined, commit: boolean): Promise<ImportResult> {
     if (target !== 'WEBSITE' && !(PLATFORM_MENU_SOURCES as readonly string[]).includes(target)) {

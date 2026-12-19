@@ -173,6 +173,51 @@ export function parseSheet(sheet: ExcelJS.Worksheet): { rows: ParsedRow[]; probl
 }
 
 // The template people download: headings, a few example rows, and a short guide.
+// One menu item as a sheet row, in the same columns the import reads, so an
+// exported file can be edited and imported straight back.
+export interface ExportRow {
+  name: string;
+  price: number;
+  category: string;
+  description?: string;
+  serial?: number | null;
+  images?: string[];
+  popular?: boolean;
+  available?: boolean;
+}
+
+export async function buildExport(label: string, rows: ExportRow[], platform: boolean): Promise<Buffer> {
+  const wb = new ExcelJS.Workbook();
+  const sheet = wb.addWorksheet('Menu');
+  sheet.columns = [
+    { header: 'Name', key: 'name', width: 32 },
+    { header: 'Price', key: 'price', width: 10 },
+    { header: 'Category', key: 'category', width: 22 },
+    ...(platform ? [] : [{ header: 'Description', key: 'description', width: 40 }]),
+    { header: 'Serial', key: 'serial', width: 8 },
+    ...(platform ? [] : [{ header: 'Image URL', key: 'image', width: 40 }]),
+    ...(platform ? [] : [{ header: 'Popular', key: 'popular', width: 10 }]),
+    ...(platform ? [{ header: 'Available', key: 'available', width: 10 }] : []),
+  ];
+  sheet.getRow(1).font = { bold: true };
+  sheet.views = [{ state: 'frozen', ySplit: 1 }];
+  for (const r of rows) {
+    sheet.addRow({
+      name: r.name,
+      price: Number(r.price),
+      category: r.category,
+      description: r.description ?? '',
+      serial: r.serial ?? undefined,
+      // Only web links: the importer rejects anything else.
+      image: (r.images ?? []).filter((u) => /^https?:\/\//i.test(u)).join(', '),
+      popular: r.popular === undefined ? undefined : r.popular ? 'Yes' : 'No',
+      available: r.available === undefined ? undefined : r.available ? 'Yes' : 'No',
+    });
+  }
+  wb.creator = label;
+  return Buffer.from(await wb.xlsx.writeBuffer());
+}
+
 export async function buildTemplate(): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
   const sheet = wb.addWorksheet('Menu');

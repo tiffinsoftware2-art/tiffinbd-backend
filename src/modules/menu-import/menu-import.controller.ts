@@ -3,6 +3,7 @@ import {
   Controller,
   Get,
   Post,
+  Query,
   StreamableFile,
   UploadedFile,
   UseInterceptors,
@@ -28,6 +29,19 @@ export class MenuImportController {
     return new StreamableFile(await buildTemplate(), {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       disposition: 'attachment; filename="menu-import-template.xlsx"',
+    });
+  }
+
+  // The current menu (WEBSITE or one platform) as an .xlsx in the import's
+  // own format. Read-only.
+  @Get('export')
+  async exportMenu(@Query('target') target: string): Promise<StreamableFile> {
+    const buffer = await this.importer.export(target);
+    const day = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Dhaka' });
+    const label = target === 'WEBSITE' ? 'website' : String(target).toLowerCase();
+    return new StreamableFile(buffer, {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      disposition: `attachment; filename="menu-${label}-${day}.xlsx"`,
     });
   }
 
