@@ -301,7 +301,7 @@ export class OrdersService {
       (discountAmount ?? 0);
 
     const platformOrderId = normalisePlatformOrderId(dto.source, dto.platformOrderId);
-    if (platformOrderId) await this.assertPlatformOrderIdFree(dto.source, platformOrderId);
+    if (platformOrderId) await this.assertPlatformOrderIdFree(dto.source, platformOrderId, branchId);
 
     const unified: UnifiedOrderDto = {
       // Short code, same convention as the website adapter's synthetic IDs
@@ -438,7 +438,7 @@ export class OrdersService {
 
     const platformOrderId = normalisePlatformOrderId(dto.source, dto.platformOrderId);
     if (platformOrderId) {
-      await this.assertPlatformOrderIdFree(dto.source, platformOrderId, order.id);
+      await this.assertPlatformOrderIdFree(dto.source, platformOrderId, order.branchId, order.id);
     }
 
     return this.repo.updateManual(
@@ -542,16 +542,18 @@ export class OrdersService {
     });
   }
 
-  // The same platform order number must not be entered twice.
+  // The same platform order number must not be entered twice at the same
+  // outlet. Another outlet may have the same number (each has its own counter).
   private async assertPlatformOrderIdFree(
     source: string,
     platformOrderId: string,
+    branchId: string | null,
     excludeId?: string,
   ): Promise<void> {
-    const existing = await this.repo.findByPlatformOrderId(source, platformOrderId, excludeId);
+    const existing = await this.repo.findByPlatformOrderId(source, platformOrderId, branchId, excludeId);
     if (existing) {
       throw new ConflictException(
-        `${source} order ${platformOrderId} is already entered (order ${existing.externalId}).`,
+        `${source} order ${platformOrderId} is already entered at this outlet (order ${existing.externalId}).`,
       );
     }
   }

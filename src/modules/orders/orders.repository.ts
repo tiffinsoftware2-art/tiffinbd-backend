@@ -220,11 +220,14 @@ export class OrdersRepository {
     return saved;
   }
 
-  // An active (not archived) order from this platform that already carries
-  // this platform order number. Used to stop the same order being entered twice.
+  // An active (not archived) order from this platform, at this outlet, that
+  // already carries this platform order number. Used to stop the same order
+  // being entered twice. Platform order numbers repeat across outlets (each
+  // outlet's own counter), so the outlet is part of what makes one unique.
   async findByPlatformOrderId(
     source: string,
     platformOrderId: string,
+    branchId: string | null,
     excludeId?: string,
   ): Promise<Order | null> {
     const qb = this.orderRepo
@@ -232,6 +235,8 @@ export class OrdersRepository {
       .where('o.source = :source', { source })
       .andWhere('o.platformOrderId = :platformOrderId', { platformOrderId })
       .andWhere('o.archivedAt IS NULL');
+    if (branchId) qb.andWhere('o.branchId = :branchId', { branchId });
+    else qb.andWhere('o.branchId IS NULL');
     if (excludeId) qb.andWhere('o.id <> :excludeId', { excludeId });
     return qb.getOne();
   }
