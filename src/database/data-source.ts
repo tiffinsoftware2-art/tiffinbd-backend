@@ -32,6 +32,8 @@ import { RolePermission } from '../modules/permissions/entities/role-permission.
 import { PlatformMenuItemImage } from '../modules/platform-menu/entities/platform-menu-item-image.entity';
 import { InventoryUnit } from '../modules/inventory/entities/inventory-unit.entity';
 import { InventoryCategory } from '../modules/inventory/entities/inventory-category.entity';
+import { Investor } from '../modules/investors/entities/investor.entity';
+import { InvestorOutlet } from '../modules/investors/entities/investor-outlet.entity';
 import {
   KitchenProduction,
   KitchenProductionInput,
@@ -103,6 +105,8 @@ export const AppDataSource = new DataSource({
     PlatformMenuItemImage,
     InventoryUnit,
     InventoryCategory,
+    Investor,
+    InvestorOutlet,
     KitchenRecipeLine,
     KitchenStock,
     KitchenReceipt,

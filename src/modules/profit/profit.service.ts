@@ -79,11 +79,19 @@ export class ProfitService {
     from: string;
     to: string;
     branchId: string | null;
+    // Only these outlets (Investor Portal). Overrides branchId when given.
+    branchIds?: string[];
   }) {
     const done = dhakaShiftExpr('c.completedAt');
     const params: unknown[] = [`${opts.from} 00:00:00`, `${opts.to} 23:59:59`];
     let branch = '';
-    if (opts.branchId) {
+    if (opts.branchIds) {
+      if (opts.branchIds.length === 0) branch = 'AND 1 = 0';
+      else {
+        branch = 'AND o.branchId IN (?)';
+        params.push(opts.branchIds);
+      }
+    } else if (opts.branchId) {
       branch = 'AND o.branchId = ?';
       params.push(opts.branchId);
     }

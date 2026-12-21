@@ -70,6 +70,6 @@ import { InventoryExportService } from './inventory-export.service';
     KitchenService,
     StockLevelsService,
   ],
-  exports: [InventoryService, BranchStockService],
+  exports: [InventoryService, BranchStockService, StockReportService],
 })
 export class InventoryModule {}

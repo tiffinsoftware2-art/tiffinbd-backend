@@ -93,15 +93,6 @@ export const PERMISSION_AREAS: PermissionArea[] = [
     defaults: d(VIEW, VIEW, VIEW, VIEW, OFF),
   },
   {
-    key: 'profit',
-    label: 'Profit',
-    description:
-      'Approximate profit of completed orders: what customers paid, minus the platform’s commission, minus the ingredients used, with Foodpanda, Pathao and Foodi apart from the normal menu. Edit also lets them set each platform’s commission %. Branch Manager only sees their own branch.',
-    levels: ALL3,
-    branchRoleMax: VIEW,
-    defaults: d(VIEW, VIEW, OFF, OFF, OFF),
-  },
-  {
     key: 'menu',
     label: 'Menu Management',
     description:
@@ -231,6 +222,15 @@ export const PERMISSION_AREAS: PermissionArea[] = [
     levels: ALL3,
     branchRoleMax: VIEW,
     defaults: d(EDIT, VIEW, VIEW, OFF, OFF),
+  },
+  {
+    key: 'investors',
+    label: 'Investors',
+    description:
+      'Investor Portal logins: add investors, choose which outlets each one can see, reset passwords, switch logins on or off. View = see the list. Edit = add and change investors.',
+    levels: ALL3,
+    branchRoleMax: OFF,
+    defaults: d(EDIT, OFF, OFF, OFF, OFF),
   },
   {
     key: 'users',

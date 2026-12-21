@@ -49,6 +49,7 @@ import { OrdersModule } from './modules/orders/orders.module';
 import { UsersModule } from './modules/users/users.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { ProfitModule } from './modules/profit/profit.module';
+import { InvestorsModule } from './modules/investors/investors.module';
 import { ReportsModule } from './modules/reports/reports.module';
 import { SalesImportBatch } from './modules/sales-import/entities/sales-import-batch.entity';
 import { SalesImportModule } from './modules/sales-import/sales-import.module';
@@ -57,6 +58,8 @@ import { PlatformMenuItemImage } from './modules/platform-menu/entities/platform
 import { PermissionsModule } from './modules/permissions/permissions.module';
 import { InventoryUnit } from './modules/inventory/entities/inventory-unit.entity';
 import { InventoryCategory } from './modules/inventory/entities/inventory-category.entity';
+import { Investor } from './modules/investors/entities/investor.entity';
+import { InvestorOutlet } from './modules/investors/entities/investor-outlet.entity';
 import {
   KitchenProduction,
   KitchenProductionInput,
@@ -130,6 +133,8 @@ import { CoreItemsModule } from './modules/core-items/core-items.module';
           PlatformMenuItemImage,
           InventoryUnit,
           InventoryCategory,
+          Investor,
+          InvestorOutlet,
           KitchenRecipeLine,
           KitchenStock,
           KitchenReceipt,
@@ -175,6 +180,7 @@ import { CoreItemsModule } from './modules/core-items/core-items.module';
     SettingsModule,
     AnalyticsModule,
     ProfitModule,
+    InvestorsModule,
     ReportsModule,
     SalesImportModule,
     PermissionsModule,
