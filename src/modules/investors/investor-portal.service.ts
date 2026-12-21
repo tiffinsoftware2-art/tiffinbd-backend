@@ -60,7 +60,7 @@ export class InvestorPortalService {
       total: lean(cur.total),
       channels: cur.groups.map((g) => ({
         key: g.key,
-        label: g.label,
+        label: g.key === 'MENU' ? 'Website menu' : g.label,
         orders: g.orders,
         sales: g.sales,
       })),
