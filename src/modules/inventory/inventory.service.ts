@@ -64,6 +64,7 @@ export interface InventoryCategoryView {
 
 export interface InventoryItemView {
   id: string;
+  code: string;
   name: string;
   unit_id: string;
   unit: string;
@@ -468,6 +469,7 @@ export class InventoryService {
       );
       return {
         id: i.id,
+        code: i.code,
         name: i.name,
         unit_id: i.unit_id,
         unit: i.unit?.name ?? '',
@@ -556,8 +558,14 @@ export class InventoryService {
     await this.assertItemNameFree(name);
     await this.getUnitOrFail(dto.unit_id);
     await this.getCategoryOrFail(dto.category_id);
+    let code: string;
+    if (dto.code?.trim()) {
+      code = dto.code.trim().toUpperCase();
+      await this.assertItemCodeFree(code);
+    } else code = await this.nextItemCode();
     return this.saveItem(
       this.items.create({
+        code,
         name,
         unit_id: dto.unit_id,
         category_id: dto.category_id,
@@ -578,6 +586,13 @@ export class InventoryService {
       if (name.toLowerCase() !== item.name.toLowerCase())
         await this.assertItemNameFree(name);
       item.name = name;
+    }
+    if (dto.code !== undefined) {
+      const code = dto.code.trim().toUpperCase();
+      if (code !== item.code) {
+        await this.assertItemCodeFree(code);
+        item.code = code;
+      }
     }
     if (dto.unit_id !== undefined && dto.unit_id !== item.unit_id) {
       // Recorded quantities are plain numbers in the item's unit; switching
@@ -668,10 +683,28 @@ export class InventoryService {
     } catch (e) {
       if (isDuplicate(e))
         throw new ConflictException(
-          `An item named "${item.name}" already exists`,
+          String((e as { message?: string }).message ?? '').includes('code')
+            ? `The code ${item.code} is already used by another item`
+            : `An item named "${item.name}" already exists`,
         );
       throw e;
     }
+  }
+
+  private async assertItemCodeFree(code: string): Promise<void> {
+    const clash = await this.items.findOne({ where: { code } });
+    if (clash)
+      throw new ConflictException(
+        `The code ${code} is already used by "${clash.name}"`,
+      );
+  }
+
+  // Next free INV-#### number (after the highest one in use).
+  private async nextItemCode(): Promise<string> {
+    const [row]: { n: string | null }[] = await this.items.query(
+      "SELECT MAX(CAST(SUBSTRING(code, 5) AS UNSIGNED)) AS n FROM inventory_items WHERE code REGEXP '^INV-[0-9]+$'",
+    );
+    return `INV-${String(Number(row?.n ?? 0) + 1).padStart(4, '0')}`;
   }
 
   private async assertItemNameFree(name: string): Promise<void> {

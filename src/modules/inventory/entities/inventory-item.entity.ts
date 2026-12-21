@@ -21,11 +21,17 @@ import { InventoryUnit } from './inventory-unit.entity';
 // quantity and total, so changing a default never changes a past purchase.
 @Entity('inventory_items')
 @Index('UQ_inventory_items_name', ['name'], { unique: true })
+@Index('UQ_inventory_items_code', ['code'], { unique: true })
 @Index('IDX_inventory_items_unit', ['unit_id'])
 @Index('IDX_inventory_items_category', ['category_id'])
 export class InventoryItem {
   @PrimaryGeneratedColumn('uuid')
   id: string;
+
+  // The item's own short code (e.g. INV-0001), unique, upper case. Typed in
+  // when adding the item, or the next INV- number if left blank.
+  @Column({ length: 20 })
+  code: string;
 
   @Column({ length: 255 })
   name: string;

@@ -1,5 +1,6 @@
 import { Type } from 'class-transformer';
 import {
+  Matches,
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
@@ -61,6 +62,14 @@ export class UpdateInventoryCategoryDto {
 // ── Items ──────────────────────────────────────────────────────────────────
 
 export class CreateInventoryItemDto {
+  // Optional item code (letters, numbers, - and _). Blank = next INV- number.
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Za-z0-9][A-Za-z0-9_-]{0,19}$/, {
+    message: 'Code: up to 20 letters, numbers, - or _',
+  })
+  code?: string;
+
   @IsString()
   @IsNotEmpty()
   @MaxLength(255)
@@ -91,6 +100,14 @@ export class CreateInventoryItemDto {
 }
 
 export class UpdateInventoryItemDto {
+  // Optional item code (letters, numbers, - and _). Changes the item's code.
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Za-z0-9][A-Za-z0-9_-]{0,19}$/, {
+    message: 'Code: up to 20 letters, numbers, - or _',
+  })
+  code?: string;
+
   @IsOptional()
   @IsString()
   @IsNotEmpty()
