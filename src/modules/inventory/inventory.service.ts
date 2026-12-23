@@ -699,9 +699,10 @@ export class InventoryService {
       );
   }
 
-  // Next free T-#### number (after the highest one in use).
-  private async nextItemCode(): Promise<string> {
-    const [row]: { n: string | null }[] = await this.items.query(
+  // Next free T-#### number (after the highest one in use). Also used by the
+  // Central Kitchen when it adds a final product.
+  async nextItemCode(m?: EntityManager): Promise<string> {
+    const [row]: { n: string | null }[] = await (m ?? this.items.manager).query(
       "SELECT MAX(CAST(SUBSTRING(code, 3) AS UNSIGNED)) AS n FROM inventory_items WHERE code REGEXP '^T-[0-9]+$'",
     );
     return `T-${String(Number(row?.n ?? 0) + 1).padStart(4, '0')}`;

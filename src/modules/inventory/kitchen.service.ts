@@ -98,6 +98,7 @@ export class KitchenService {
     const stockBy = new Map(stock.map((s) => [s.item_id, num(s.quantity)]));
     return items.map((i) => ({
       id: i.id,
+      code: i.code,
       name: i.name,
       unit_id: i.unit_id,
       unit: i.unit?.name ?? '',
@@ -129,6 +130,7 @@ export class KitchenService {
       const repo = m.getRepository(InventoryItem);
       const saved = await repo.save(
         repo.create({
+          code: await this.inventory.nextItemCode(m),
           name,
           unit_id: unit.id,
           default_price: 0,
@@ -230,6 +232,7 @@ export class KitchenService {
       .filter((i) => i.kind === 'RAW' && i.is_active)
       .map((i) => ({
         id: i.id,
+        code: i.code,
         name: i.name,
         unit: i.unit,
         central: i.stock,

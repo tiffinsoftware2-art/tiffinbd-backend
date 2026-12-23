@@ -69,6 +69,7 @@ export class CoreItemsService {
   async listIngredients(): Promise<
     {
       id: string;
+      code: string;
       name: string;
       unit: string;
       is_active: boolean;
@@ -92,6 +93,7 @@ export class CoreItemsService {
     );
     return rows.map((i) => ({
       id: i.id,
+      code: i.code,
       name: i.name,
       unit: i.unit?.name ?? '',
       is_active: i.is_active,

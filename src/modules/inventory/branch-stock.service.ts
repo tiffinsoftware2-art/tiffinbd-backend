@@ -374,6 +374,7 @@ export class BranchStockService {
   async listItems(): Promise<
     {
       id: string;
+      code: string;
       name: string;
       unit: string;
       default_quantity: number;
@@ -388,6 +389,7 @@ export class BranchStockService {
     });
     return rows.map((i) => ({
       id: i.id,
+      code: i.code,
       name: i.name,
       unit: i.unit?.name ?? '',
       default_quantity: itemDefaultQty(i),
