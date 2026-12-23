@@ -377,6 +377,8 @@ export class BranchStockService {
       code: string;
       name: string;
       unit: string;
+      alt_unit: string | null;
+      alt_per_base: number | null;
       default_quantity: number;
       default_price: number;
       kind: 'RAW' | 'FINAL';
@@ -384,7 +386,7 @@ export class BranchStockService {
   > {
     const rows = await this.dataSource.getRepository(InventoryItem).find({
       where: { is_active: true },
-      relations: { unit: true },
+      relations: { unit: true, alt_unit: true },
       order: { name: 'ASC' },
     });
     return rows.map((i) => ({
@@ -392,6 +394,8 @@ export class BranchStockService {
       code: i.code,
       name: i.name,
       unit: i.unit?.name ?? '',
+      alt_unit: i.alt_unit?.name ?? null,
+      alt_per_base: i.alt_per_base === null ? null : num(i.alt_per_base),
       default_quantity: itemDefaultQty(i),
       default_price: num(i.default_price),
       kind: i.kind,

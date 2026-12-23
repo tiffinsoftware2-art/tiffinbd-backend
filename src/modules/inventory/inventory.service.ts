@@ -75,6 +75,10 @@ export interface InventoryItemView {
   default_quantity: number;
   // true = typed for this item; false = follows the unit.
   default_quantity_custom: boolean;
+  // Optional second unit: 1 `unit` = alt_per_base `alt_unit`.
+  alt_unit_id: string | null;
+  alt_unit: string | null;
+  alt_per_base: number | null;
   // Price for default_quantity.
   default_price: number;
   is_active: boolean;
@@ -254,7 +258,9 @@ export class InventoryService {
 
   async removeUnit(id: string): Promise<{ deleted: true }> {
     const unit = await this.getUnitOrFail(id);
-    const used = await this.items.countBy({ unit_id: id });
+    const used =
+      (await this.items.countBy({ unit_id: id })) +
+      (await this.items.countBy({ alt_unit_id: id }));
     if (used > 0) {
       throw new ConflictException(
         `"${unit.name}" is used by ${used} item(s) and cannot be deleted. Move those items to another unit first.`,
@@ -365,7 +371,7 @@ export class InventoryService {
 
   async findAllItems(): Promise<InventoryItemView[]> {
     const rows = await this.items.find({
-      relations: { unit: true, category: true },
+      relations: { unit: true, category: true, alt_unit: true },
       order: { name: 'ASC' },
     });
     const bought: {
@@ -477,6 +483,9 @@ export class InventoryService {
         category: i.category?.name ?? null,
         default_quantity: itemDefaultQty(i),
         default_quantity_custom: i.default_quantity !== null,
+        alt_unit_id: i.alt_unit_id,
+        alt_unit: i.alt_unit?.name ?? null,
+        alt_per_base: i.alt_per_base === null ? null : num(i.alt_per_base),
         default_price: num(i.default_price),
         is_active: i.is_active,
         stock: central,
@@ -563,9 +572,16 @@ export class InventoryService {
       code = dto.code.trim().toUpperCase();
       await this.assertItemCodeFree(code);
     } else code = await this.nextItemCode();
+    const alt = await this.checkSecondUnit(
+      dto.unit_id,
+      dto.alt_unit_id ?? null,
+      dto.alt_per_base ?? null,
+    );
     return this.saveItem(
       this.items.create({
         code,
+        alt_unit_id: alt.alt_unit_id,
+        alt_per_base: alt.alt_per_base,
         name,
         unit_id: dto.unit_id,
         category_id: dto.category_id,
@@ -607,6 +623,19 @@ export class InventoryService {
     if (dto.category_id !== undefined && dto.category_id !== item.category_id) {
       item.category = await this.getCategoryOrFail(dto.category_id);
       item.category_id = dto.category_id;
+    }
+    if (dto.alt_unit_id !== undefined || dto.alt_per_base !== undefined) {
+      const alt = await this.checkSecondUnit(
+        item.unit_id,
+        dto.alt_unit_id !== undefined ? dto.alt_unit_id : item.alt_unit_id,
+        dto.alt_per_base !== undefined
+          ? dto.alt_per_base
+          : item.alt_per_base === null
+            ? null
+            : num(item.alt_per_base),
+      );
+      item.alt_unit_id = alt.alt_unit_id;
+      item.alt_per_base = alt.alt_per_base;
     }
     if (dto.default_quantity !== undefined)
       item.default_quantity = dto.default_quantity;
@@ -689,6 +718,26 @@ export class InventoryService {
         );
       throw e;
     }
+  }
+
+  // A second unit needs a conversion, and must differ from the item's unit.
+  // Both null = no second unit.
+  private async checkSecondUnit(
+    unitId: string,
+    altUnitId: string | null,
+    perBase: number | null,
+  ): Promise<{ alt_unit_id: string | null; alt_per_base: number | null }> {
+    if (!altUnitId) return { alt_unit_id: null, alt_per_base: null };
+    if (altUnitId === unitId)
+      throw new BadRequestException(
+        'The second unit must be different from the item’s own unit.',
+      );
+    await this.getUnitOrFail(altUnitId);
+    if (perBase === null || !(perBase > 0))
+      throw new BadRequestException(
+        'Enter how many of the second unit make one of the item’s unit (e.g. 1 pcs = 57 gm).',
+      );
+    return { alt_unit_id: altUnitId, alt_per_base: perBase };
   }
 
   private async assertItemCodeFree(code: string): Promise<void> {

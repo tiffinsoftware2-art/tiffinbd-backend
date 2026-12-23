@@ -97,6 +97,16 @@ export class CreateInventoryItemDto {
   @IsOptional()
   @IsBoolean()
   is_active?: boolean;
+  // Optional second unit (null clears it) and how many of it make one of the
+  // item's own unit, e.g. 57 for "1 pcs = 57 gm".
+  @IsOptional()
+  @IsUUID()
+  alt_unit_id?: string | null;
+
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 6 })
+  @Min(0.000001)
+  alt_per_base?: number | null;
 }
 
 export class UpdateInventoryItemDto {
@@ -147,6 +157,16 @@ export class UpdateInventoryItemDto {
   @IsNumber({ maxDecimalPlaces: 3 })
   @Min(0.001)
   reorder_quantity?: number | null;
+  // Optional second unit (null clears it) and how many of it make one of the
+  // item's own unit, e.g. 57 for "1 pcs = 57 gm".
+  @IsOptional()
+  @IsUUID()
+  alt_unit_id?: string | null;
+
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 6 })
+  @Min(0.000001)
+  alt_per_base?: number | null;
 }
 
 // ── Purchases ──────────────────────────────────────────────────────────────

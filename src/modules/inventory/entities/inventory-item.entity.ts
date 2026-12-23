@@ -54,6 +54,20 @@ export class InventoryItem {
   @JoinColumn({ name: 'category_id' })
   category: InventoryCategory | null;
 
+  // Optional second unit with a fixed conversion, e.g. Egg (pcs): gm with
+  // alt_per_base 57, meaning 1 pcs = 57 gm. Stock is still stored in `unit`;
+  // the second unit only converts what people type (and shows equivalents).
+  @Column({ type: 'varchar', length: 36, nullable: true })
+  alt_unit_id: string | null;
+
+  @ManyToOne(() => InventoryUnit, { onDelete: 'RESTRICT', nullable: true })
+  @JoinColumn({ name: 'alt_unit_id' })
+  alt_unit: InventoryUnit | null;
+
+  // How many of the second unit make one of the item's own unit.
+  @Column({ type: 'decimal', precision: 18, scale: 6, nullable: true })
+  alt_per_base: number | null;
+
   // This item's own default quantity. Null = use the unit's default quantity
   // (see itemDefaultQty in unit-cost.util.ts).
   @Column({ type: 'decimal', precision: 12, scale: 3, nullable: true })

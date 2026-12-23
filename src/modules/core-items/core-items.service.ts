@@ -72,6 +72,8 @@ export class CoreItemsService {
       code: string;
       name: string;
       unit: string;
+      alt_unit: string | null;
+      alt_per_base: number | null;
       is_active: boolean;
       purchased: boolean;
     }[]
@@ -79,6 +81,7 @@ export class CoreItemsService {
     const rows = await this.inventoryItems
       .createQueryBuilder('i')
       .leftJoinAndSelect('i.unit', 'u')
+      .leftJoinAndSelect('i.alt_unit', 'au')
       .where(
         '(EXISTS (SELECT 1 FROM inventory_purchases p WHERE p.item_id = i.id)' +
           " OR EXISTS (SELECT 1 FROM branch_stock_movements mv WHERE mv.item_id = i.id AND mv.type = 'PURCHASE')" +
@@ -96,6 +99,8 @@ export class CoreItemsService {
       code: i.code,
       name: i.name,
       unit: i.unit?.name ?? '',
+      alt_unit: i.alt_unit?.name ?? null,
+      alt_per_base: i.alt_per_base === null ? null : Number(i.alt_per_base),
       is_active: i.is_active,
       // false only for an item kept because a recipe already uses it.
       purchased: bought.has(i.id),

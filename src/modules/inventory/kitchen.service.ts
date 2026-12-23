@@ -77,7 +77,7 @@ export class KitchenService {
   async listFinalProducts() {
     const items = await this.dataSource.getRepository(InventoryItem).find({
       where: { kind: 'FINAL' },
-      relations: { unit: true },
+      relations: { unit: true, alt_unit: true },
       order: { name: 'ASC' },
     });
     const ids = items.map((i) => i.id);
@@ -102,6 +102,8 @@ export class KitchenService {
       name: i.name,
       unit_id: i.unit_id,
       unit: i.unit?.name ?? '',
+      alt_unit: i.alt_unit?.name ?? null,
+      alt_per_base: i.alt_per_base === null ? null : num(i.alt_per_base),
       yield_quantity: num(i.yield_quantity),
       is_active: i.is_active,
       in_kitchen: stockBy.get(i.id) ?? 0,
@@ -235,6 +237,8 @@ export class KitchenService {
         code: i.code,
         name: i.name,
         unit: i.unit,
+        alt_unit: i.alt_unit,
+        alt_per_base: i.alt_per_base,
         central: i.stock,
         default_quantity: i.default_quantity,
       }));
