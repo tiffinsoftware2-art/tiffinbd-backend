@@ -62,7 +62,7 @@ export class UpdateInventoryCategoryDto {
 // ── Items ──────────────────────────────────────────────────────────────────
 
 export class CreateInventoryItemDto {
-  // Optional item code (letters, numbers, - and _). Blank = next INV- number.
+  // Optional item code (letters, numbers, - and _). Blank = next T- number.
   @IsOptional()
   @IsString()
   @Matches(/^[A-Za-z0-9][A-Za-z0-9_-]{0,19}$/, {

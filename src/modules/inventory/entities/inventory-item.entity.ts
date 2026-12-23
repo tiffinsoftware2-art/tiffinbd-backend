@@ -28,8 +28,8 @@ export class InventoryItem {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
-  // The item's own short code (e.g. INV-0001), unique, upper case. Typed in
-  // when adding the item, or the next INV- number if left blank.
+  // The item's own short code (e.g. T-0001), unique, upper case. Typed in
+  // when adding the item, or the next T- number if left blank.
   @Column({ length: 20 })
   code: string;
 

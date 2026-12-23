@@ -699,12 +699,12 @@ export class InventoryService {
       );
   }
 
-  // Next free INV-#### number (after the highest one in use).
+  // Next free T-#### number (after the highest one in use).
   private async nextItemCode(): Promise<string> {
     const [row]: { n: string | null }[] = await this.items.query(
-      "SELECT MAX(CAST(SUBSTRING(code, 5) AS UNSIGNED)) AS n FROM inventory_items WHERE code REGEXP '^INV-[0-9]+$'",
+      "SELECT MAX(CAST(SUBSTRING(code, 3) AS UNSIGNED)) AS n FROM inventory_items WHERE code REGEXP '^T-[0-9]+$'",
     );
-    return `INV-${String(Number(row?.n ?? 0) + 1).padStart(4, '0')}`;
+    return `T-${String(Number(row?.n ?? 0) + 1).padStart(4, '0')}`;
   }
 
   private async assertItemNameFree(name: string): Promise<void> {
