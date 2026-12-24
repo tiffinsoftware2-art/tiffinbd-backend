@@ -5,19 +5,59 @@ import {
   Param,
   ParseUUIDPipe,
   Put,
+  Query,
+  Res,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { Permission } from '../../common/decorators/permission.decorator';
 import { PermissionLevel } from '../../common/permissions/permission-catalog';
 import { Audit } from '../audit/audit.decorator';
 import { SetMenuComponentsDto } from './dto/menu-component.dto';
 import { MenuComponentsService } from './menu-components.service';
+import { RecipeExportService } from '../inventory/recipe-export.service';
 
 // Which core items (and how many of each) a menu item is made from.
 //   /menu/...     - website menu items; access follows Menu Management
 //   /platform/... - platform menu items; access follows Platform Menus
 @Controller('api/v1/menu-components')
 export class MenuComponentsController {
-  constructor(private readonly components: MenuComponentsService) {}
+  constructor(
+    private readonly components: MenuComponentsService,
+    private readonly recipes: RecipeExportService,
+  ) {}
+
+  // Download of these recipes as Excel (default) or PDF.
+  @Get('menu/export')
+  @Permission('menu', PermissionLevel.VIEW)
+  async exportRecipes(@Res() res: Response, @Query('format') format?: string) {
+    const file = await this.recipes.export(
+      'menu',
+      format === 'pdf' ? 'pdf' : 'xlsx',
+    );
+    res.setHeader('Content-Type', file.contentType);
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${file.filename}"`,
+    );
+    res.end(file.buffer);
+  }
+
+  // Download of these recipes as Excel (default) or PDF.
+  @Get('platform/export')
+  @Permission('platform_menus', PermissionLevel.VIEW)
+  async exportPlatformRecipes(@Res() res: Response, @Query('format') format?: string) {
+    const file = await this.recipes.export(
+      'platform',
+      format === 'pdf' ? 'pdf' : 'xlsx',
+    );
+    res.setHeader('Content-Type', file.contentType);
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${file.filename}"`,
+    );
+    res.end(file.buffer);
+  }
+
 
   // Active core items for the picker.
   @Get('core-items')

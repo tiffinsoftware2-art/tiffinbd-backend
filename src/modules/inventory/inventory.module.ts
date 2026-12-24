@@ -1,3 +1,4 @@
+import { RecipeExportService } from './recipe-export.service';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { Branch } from '../branches/entities/branch.entity';
@@ -69,7 +70,13 @@ import { InventoryExportService } from './inventory-export.service';
     InventoryExportService,
     KitchenService,
     StockLevelsService,
+    RecipeExportService,
   ],
-  exports: [InventoryService, BranchStockService, StockReportService],
+  exports: [
+    InventoryService,
+    BranchStockService,
+    StockReportService,
+    RecipeExportService,
+  ],
 })
 export class InventoryModule {}

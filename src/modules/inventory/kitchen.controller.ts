@@ -8,7 +8,9 @@ import {
   Patch,
   Post,
   Query,
+  Res,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Permission } from '../../common/decorators/permission.decorator';
 import { PermissionLevel } from '../../common/permissions/permission-catalog';
@@ -22,12 +24,33 @@ import {
   UpdateFinalProductDto,
 } from './dto/kitchen.dto';
 import { KitchenService } from './kitchen.service';
+import { RecipeExportService } from './recipe-export.service';
 
 // Central Kitchen (D). Access per job title on the Permissions page
 // ('kitchen' area).
 @Controller('api/v1/kitchen')
 export class KitchenController {
-  constructor(private readonly kitchen: KitchenService) {}
+  constructor(
+    private readonly kitchen: KitchenService,
+    private readonly recipes: RecipeExportService,
+  ) {}
+
+  // Download of these recipes as Excel (default) or PDF.
+  @Get('recipes/export')
+  @Permission('kitchen', PermissionLevel.VIEW)
+  async exportRecipes(@Res() res: Response, @Query('format') format?: string) {
+    const file = await this.recipes.export(
+      'kitchen',
+      format === 'pdf' ? 'pdf' : 'xlsx',
+    );
+    res.setHeader('Content-Type', file.contentType);
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${file.filename}"`,
+    );
+    res.end(file.buffer);
+  }
+
 
   @Get('stock')
   @Permission('kitchen', PermissionLevel.VIEW)
