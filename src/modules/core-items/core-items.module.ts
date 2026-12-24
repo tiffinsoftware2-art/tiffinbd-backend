@@ -1,3 +1,5 @@
+import { RecipeImportController } from './recipe-import.controller';
+import { RecipeImportService } from './recipe-import.service';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { InventoryItem } from '../inventory/entities/inventory-item.entity';
@@ -41,12 +43,14 @@ import { Order } from '../orders/entities/order.entity';
     MenuComponentsController,
     BranchCoreItemsController,
     OrderStockController,
+    RecipeImportController,
   ],
   providers: [
     CoreItemsService,
     MenuComponentsService,
     BranchCoreItemsService,
     OrderStockService,
+    RecipeImportService,
   ],
   exports: [CoreItemsService, MenuComponentsService, OrderStockService],
 })

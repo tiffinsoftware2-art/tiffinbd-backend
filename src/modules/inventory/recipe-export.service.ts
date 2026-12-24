@@ -1,7 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
-import { buildPdf, buildXlsx, type Cell, type ReportDoc } from './report-export';
+import {
+  buildPdf,
+  buildXlsx,
+  type Cell,
+  type ReportDoc,
+} from './report-export';
 
 // Downloads of the recipes people have entered: core items (made from
 // inventory items), Central Kitchen final products (made from raw materials),
@@ -212,14 +217,25 @@ export class RecipeExportService {
              ORDER BY p.platform, p.category, p.name, c.name`,
           );
     const items = new Set(rows.map((r) => `${r.platform ?? ''}|${r.item}`));
-    const title = kind === 'menu' ? 'Website menu recipes' : 'Platform menu recipes';
+    const title =
+      kind === 'menu' ? 'Website menu recipes' : 'Platform menu recipes';
     const cols = [
       ...(kind === 'platform' ? [{ header: 'Platform', width: 12 }] : []),
       { header: 'Category', width: 20 },
       { header: 'Menu item', width: 28 },
-      { header: 'Price', width: 10, align: 'right' as const, kind: 'money' as const },
+      {
+        header: 'Price',
+        width: 10,
+        align: 'right' as const,
+        kind: 'money' as const,
+      },
       { header: 'Core item', width: 26 },
-      { header: 'Quantity', width: 10, align: 'right' as const, kind: 'qty' as const },
+      {
+        header: 'Quantity',
+        width: 10,
+        align: 'right' as const,
+        kind: 'qty' as const,
+      },
     ];
     return {
       title,
