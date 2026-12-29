@@ -31,6 +31,9 @@ import {
   KitchenStock,
   KitchenTransfer,
 } from './entities/kitchen.entities';
+import { StockReset, StockResetLine } from './entities/stock-reset.entities';
+import { StockResetController } from './stock-reset.controller';
+import { StockResetService } from './stock-reset.service';
 import { StockReportService } from './stock-report.service';
 import { InventoryExportService } from './inventory-export.service';
 
@@ -47,6 +50,8 @@ import { InventoryExportService } from './inventory-export.service';
       BranchTransfer,
       BranchItemLevel,
       RefillRequest,
+      StockReset,
+      StockResetLine,
       KitchenRecipeLine,
       KitchenStock,
       KitchenReceipt,
@@ -62,6 +67,7 @@ import { InventoryExportService } from './inventory-export.service';
     StockReportController,
     KitchenController,
     StockLevelsController,
+    StockResetController,
   ],
   providers: [
     InventoryService,
@@ -70,6 +76,7 @@ import { InventoryExportService } from './inventory-export.service';
     InventoryExportService,
     KitchenService,
     StockLevelsService,
+    StockResetService,
     RecipeExportService,
   ],
   exports: [

@@ -30,6 +30,7 @@ import { InventoryService } from './inventory.service';
 import { unitCosts } from './unit-cost.util';
 import {
   centralQueue,
+  noResetSince,
   fifoCost,
   fifoWorth,
   kitchenQueue,
@@ -281,6 +282,7 @@ export class KitchenService {
           'r.total_value IS NOT NULL AND ABS(r.total_value / r.quantity - :pu) < 0.005',
           { pu: value / dto.quantity },
         )
+        .andWhere(noResetSince('r'))
         .getOne();
       if (existing) {
         existing.quantity = milli(num(existing.quantity) + dto.quantity) / 1000;
@@ -496,6 +498,7 @@ export class KitchenService {
             't.total_value IS NOT NULL AND ABS(t.total_value / t.quantity - :pu) < 0.005',
             { pu: lineValue / l.quantity },
           )
+          .andWhere(noResetSince('t'))
           .getOne();
         if (existing) {
           existing.quantity = milli(num(existing.quantity) + l.quantity) / 1000;

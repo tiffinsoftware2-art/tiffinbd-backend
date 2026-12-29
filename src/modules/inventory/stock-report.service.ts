@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource, MoreThan } from 'typeorm';
+import { DataSource, In, MoreThan } from 'typeorm';
 import type { JwtPayload } from '../auth/auth.service';
 import { Branch } from '../branches/entities/branch.entity';
 import { BranchStockService } from './branch-stock.service';
@@ -18,6 +18,11 @@ import {
   KitchenStock,
   KitchenTransfer,
 } from './entities/kitchen.entities';
+import {
+  StockPlace,
+  StockResetAction,
+  StockResetLine,
+} from './entities/stock-reset.entities';
 import { unitCosts } from './unit-cost.util';
 import { emptyValues, FlowField, valueStock } from './stock-report-fifo';
 
@@ -167,6 +172,7 @@ export class StockReportService {
       moves,
       unitCost,
       allMoves,
+      resets,
     ] = await Promise.all([
       ds.getRepository(InventoryItem).find({ relations: { unit: true } }),
       ds.getRepository(Branch).find(),
@@ -184,6 +190,14 @@ export class StockReportService {
       unitCosts(ds.manager),
       // Every outlet movement ever: FIFO needs the whole history.
       ds.getRepository(BranchStockMovement).find(),
+      // Stock Resets at central and in the kitchen (outlets: see movements).
+      ds.getRepository(StockResetLine).find({
+        where: {
+          active: true,
+          place: In([StockPlace.CENTRAL, StockPlace.KITCHEN]),
+        },
+        relations: { reset: true },
+      }),
     ]);
     // Money, FIFO: the worth of each place's stock and movements, layer by layer.
     const pv = valueStock(
@@ -194,6 +208,7 @@ export class StockReportService {
         productions: productionsAll,
         kitchenTransfers: kTransfersAll,
         movements: allMoves,
+        resets,
         itemKind: new Map(items.map((i) => [i.id, i.kind])),
         fallback: unitCost,
       },
@@ -217,6 +232,9 @@ export class StockReportService {
     for (const p of purchasesAll) bump(mainNow, p.item_id, num(p.quantity));
     for (const t of transfersAll) bump(mainNow, t.item_id, -num(t.quantity));
     for (const r of receiptsAll) bump(mainNow, r.item_id, -num(r.quantity));
+    for (const l of resets)
+      if (l.place === StockPlace.CENTRAL)
+        bump(mainNow, l.item_id, num(l.quantity));
     const kitchenNow = new Map<string, number>();
     for (const k of kitchenRows) kitchenNow.set(k.item_id, num(k.quantity));
     const outletNow = new Map<string, number>(); // `${branch}:${item}`
@@ -272,6 +290,19 @@ export class StockReportService {
       if (inRange(at)) flow(kitchen.period, t.item_id).sent += num(t.quantity);
       else if (after(at)) bump(kitchen.later, t.item_id, -num(t.quantity));
     }
+    // Stock Resets: set to zero is a correction; taken back from outlets
+    // makes "sent" smaller.
+    for (const l of resets) {
+      const at = new Date(l.reset.created_at);
+      const p = l.place === StockPlace.CENTRAL ? main : kitchen;
+      const q = num(l.quantity);
+      if (after(at)) bump(p.later, l.item_id, q);
+      else if (inRange(at)) {
+        const f = flow(p.period, l.item_id);
+        if (l.reset.action === StockResetAction.RETURN) f.sent -= q;
+        else f.corrections += q;
+      }
+    }
     // Outlets.
     for (const mv of moves) {
       const at = new Date(mv.occurred_at);
@@ -286,6 +317,7 @@ export class StockReportService {
       switch (mv.type) {
         case BranchStockMovementType.TRANSFER_IN:
         case BranchStockMovementType.KITCHEN_IN:
+        case BranchStockMovementType.RETURN_OUT: // negative: went back
           f.received += q;
           break;
         case BranchStockMovementType.PURCHASE:
@@ -299,6 +331,7 @@ export class StockReportService {
           f.used += -q;
           break;
         case BranchStockMovementType.ADJUSTMENT:
+        case BranchStockMovementType.RESET:
           f.corrections += q;
           break;
         case BranchStockMovementType.OUTLET_IN:
@@ -382,7 +415,7 @@ export class StockReportService {
         sent: r3(toOutlets),
         sold: r3(of.sold),
         used: r3(of.used),
-        corrections: r3(of.corrections),
+        corrections: r3(mf.corrections + kf.corrections + of.corrections),
         made: r3(kf.made),
         kitchen_used: r3(kf.kitchen_used),
         moved_in: r3(of.moved_in),
@@ -509,7 +542,11 @@ export class StockReportService {
       ),
       sold: money(sum(outlets, fv('sold'))),
       used: money(sum(outlets, fv('used'))),
-      corrections: money(sum(outlets, fv('corrections'))),
+      corrections: money(
+        sum(mainP, fv('corrections')) +
+          sum(kitP, fv('corrections')) +
+          sum(outlets, fv('corrections')),
+      ),
       made: money(sum(kitP, fv('made'))),
       kitchen_used: money(sum(kitP, fv('kitchen_used'))),
       moved_in: money(sum(outlets, fv('moved_in'))),

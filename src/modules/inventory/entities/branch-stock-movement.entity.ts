@@ -21,6 +21,8 @@ import { InventoryTransfer } from './inventory-transfer.entity';
 //   ADJUSTMENT  - a stock count corrected the number
 //   SALE        - used by a completed order (made automatically; see
 //                 OrderStockService). May take stock below zero.
+//   RESET       - the Super Admin set the stock to zero (Stock Reset)
+//   RETURN_OUT  - the Super Admin took it back to central (Stock Reset)
 export enum BranchStockMovementType {
   TRANSFER_IN = 'TRANSFER_IN',
   KITCHEN_IN = 'KITCHEN_IN',
@@ -30,6 +32,8 @@ export enum BranchStockMovementType {
   USAGE = 'USAGE',
   ADJUSTMENT = 'ADJUSTMENT',
   SALE = 'SALE',
+  RESET = 'RESET',
+  RETURN_OUT = 'RETURN_OUT',
 }
 
 @Entity('branch_stock_movements')
@@ -37,6 +41,7 @@ export enum BranchStockMovementType {
 @Index('IDX_branch_stock_movements_occurred_at', ['occurred_at'])
 @Index('UQ_branch_stock_movements_transfer', ['transfer_id'], { unique: true })
 @Index('IDX_branch_stock_movements_order', ['order_id'])
+@Index('IDX_branch_stock_movements_reset', ['reset_id'])
 @Index('IDX_branch_stock_movements_invoice_no', ['invoice_no'])
 @Index('IDX_branch_stock_movements_branch_transfer', ['branch_transfer_id'])
 @Index('UQ_branch_stock_movements_kitchen_transfer', ['kitchen_transfer_id'], {
@@ -100,6 +105,11 @@ export class BranchStockMovement {
   // OUTLET_OUT). The transfer row deletes both with it (ON DELETE CASCADE).
   @Column({ type: 'varchar', length: 36, nullable: true })
   branch_transfer_id: string | null;
+
+  // The Stock Reset that made this movement (RESET / RETURN_OUT). Removed
+  // when that reset is undone.
+  @Column({ type: 'varchar', length: 36, nullable: true })
+  reset_id: string | null;
 
   // The order that used it (SALE only).
   @Column({ type: 'varchar', length: 36, nullable: true })

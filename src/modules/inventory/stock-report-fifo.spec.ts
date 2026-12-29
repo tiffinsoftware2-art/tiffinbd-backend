@@ -1,0 +1,108 @@
+import {
+  BranchStockMovement,
+  BranchStockMovementType,
+} from './entities/branch-stock-movement.entity';
+import { InventoryPurchase } from './entities/inventory-purchase.entity';
+import {
+  StockPlace,
+  StockReset,
+  StockResetAction,
+  StockResetLine,
+} from './entities/stock-reset.entities';
+import { ReportData, valueStock } from './stock-report-fifo';
+
+const day = (n: number) => new Date(Date.UTC(2026, 0, n));
+const purchase = (at: number, quantity: number, total_price: number) =>
+  ({
+    item_id: 'i',
+    quantity,
+    total_price,
+    purchased_at: day(at),
+    created_at: day(at),
+  }) as InventoryPurchase;
+const line = (
+  at: number,
+  action: StockResetAction,
+  quantity: number,
+  value: number,
+) =>
+  ({
+    item_id: 'i',
+    place: StockPlace.CENTRAL,
+    quantity,
+    value,
+    created_at: day(at),
+    reset: { action, created_at: day(at) } as StockReset,
+  }) as StockResetLine;
+const move = (
+  at: number,
+  type: BranchStockMovementType,
+  quantity: number,
+  total_price: number | null = null,
+) =>
+  ({
+    branch_id: 'b',
+    item_id: 'i',
+    type,
+    quantity,
+    total_price,
+    occurred_at: day(at),
+    created_at: day(at),
+  }) as BranchStockMovement;
+const report = (d: Partial<ReportData>) =>
+  valueStock(
+    {
+      purchases: [],
+      transfers: [],
+      receipts: [],
+      productions: [],
+      kitchenTransfers: [],
+      movements: [],
+      resets: [],
+      itemKind: new Map([['i', 'RAW']]),
+      fallback: new Map([['i', 1]]),
+      ...d,
+    },
+    day(1),
+    day(31),
+  );
+
+describe('valueStock with Stock Resets', () => {
+  it('counts central stock set to zero as a correction', () => {
+    const v = report({
+      purchases: [purchase(2, 10, 50), purchase(4, 5, 100)],
+      resets: [line(3, StockResetAction.ZERO, -10, 50)],
+    }).get('main:i')!;
+    expect(v.flow.corrections).toBe(-50);
+    expect(v.close).toBe(100);
+  });
+
+  it('takes returned stock off what was sent, at its own price', () => {
+    const v = report({
+      resets: [line(3, StockResetAction.RETURN, 4, 20)],
+    }).get('main:i')!;
+    expect(v.flow.sent).toBe(-20);
+    expect(v.close).toBe(20);
+  });
+
+  it('is worth nothing after an oversold outlet is set to zero', () => {
+    const v = report({
+      movements: [
+        move(2, BranchStockMovementType.SALE, -5),
+        move(3, BranchStockMovementType.PURCHASE, 8, 16),
+        move(4, BranchStockMovementType.RESET, -3),
+      ],
+    }).get('b:i')!;
+    expect(v.close).toBe(0);
+  });
+
+  it('covers a shortage when a reset brings it up to zero', () => {
+    const v = report({
+      movements: [
+        move(2, BranchStockMovementType.SALE, -5),
+        move(3, BranchStockMovementType.RESET, 5),
+      ],
+    }).get('b:i')!;
+    expect(v.close).toBe(0);
+  });
+});

@@ -32,7 +32,8 @@ import { InventoryCategory } from './entities/inventory-category.entity';
 import { BranchStockService } from './branch-stock.service';
 import { BranchStock } from './entities/branch-stock.entity';
 import { itemDefaultQty, unitCosts } from './unit-cost.util';
-import { centralQueue, fifoBreakdown, fifoCost, fifoWorth } from './fifo.util';
+import { StockPlace, StockResetLine } from './entities/stock-reset.entities';
+import { centralQueue, fifoBreakdown, fifoCost, fifoWorth, noResetSince } from './fifo.util';
 import { BranchTransfer } from './entities/branch-transfer.entity';
 import { CoreItemIngredient } from '../core-items/entities/core-item-ingredient.entity';
 import {
@@ -408,6 +409,18 @@ export class InventoryService {
     const kitchenSentBy = new Map(
       kitchenSent.map((k) => [k.item_id, num(k.qty)]),
     );
+    // Central stock changed by Stock Resets (set to zero / taken back).
+    const resetRows: { item_id: string; qty: string }[] = await this.dataSource
+      .getRepository(StockResetLine)
+      .createQueryBuilder('l')
+      .select('l.item_id', 'item_id')
+      .addSelect('SUM(l.quantity)', 'qty')
+      .where('l.place = :place AND l.active = 1', {
+        place: StockPlace.CENTRAL,
+      })
+      .groupBy('l.item_id')
+      .getRawMany();
+    const resetBy = new Map(resetRows.map((r) => [r.item_id, num(r.qty)]));
     const kitchenRows = await this.dataSource
       .getRepository(KitchenStock)
       .find();
@@ -457,7 +470,8 @@ export class InventoryService {
       // To outlets and to the Central Kitchen.
       const sent = num(s?.qty) + (kitchenSentBy.get(i.id) ?? 0);
       const inKitchen = kitchenBy.get(i.id) ?? 0;
-      const central = milli(purchased - sent) / 1000;
+      const central =
+        milli(purchased - sent + (resetBy.get(i.id) ?? 0)) / 1000;
       const perBranch = branchesBy.get(i.id) ?? [];
       const inBranches =
         milli(perBranch.reduce((sum, r) => sum + r.quantity, 0)) / 1000;
@@ -656,6 +670,9 @@ export class InventoryService {
       (await this.transfers.countBy({ item_id: id })) +
       (await this.dataSource
         .getRepository(BranchStockMovement)
+        .countBy({ item_id: id })) +
+      (await this.dataSource
+        .getRepository(StockResetLine)
         .countBy({ item_id: id }));
     const inRecipes = await this.dataSource
       .getRepository(CoreItemIngredient)
@@ -701,6 +718,9 @@ export class InventoryService {
       this.dataSource.getRepository(KitchenStock).countBy({ item_id: itemId }),
       this.dataSource
         .getRepository(BranchTransfer)
+        .countBy({ item_id: itemId }),
+      this.dataSource
+        .getRepository(StockResetLine)
         .countBy({ item_id: itemId }),
     ]);
     return counts.some((n) => n > 0);
@@ -788,7 +808,8 @@ export class InventoryService {
   }
 
   // Purchased and sent quantity of one item, optionally leaving one purchase
-  // or one transfer out (the one being edited).
+  // or one transfer out (the one being edited). Stock Resets count too: set to
+  // zero is gone from central like stock sent out; taken back came in again.
   async stockParts(
     m: EntityManager,
     itemId: string,
@@ -813,12 +834,25 @@ export class InventoryService {
       .select('COALESCE(SUM(k.quantity), 0)', 'qty')
       .where('k.item_id = :itemId', { itemId });
     if (skip.receiptId) kq.andWhere('k.id <> :kid', { kid: skip.receiptId });
-    const [p, t, k] = await Promise.all([
+    const rq = m
+      .getRepository(StockResetLine)
+      .createQueryBuilder('l')
+      .select('COALESCE(SUM(GREATEST(l.quantity, 0)), 0)', 'back')
+      .addSelect('COALESCE(SUM(GREATEST(-l.quantity, 0)), 0)', 'gone')
+      .where('l.item_id = :itemId AND l.place = :place AND l.active = 1', {
+        itemId,
+        place: StockPlace.CENTRAL,
+      });
+    const [p, t, k, r] = await Promise.all([
       pq.getRawOne<{ qty: string }>(),
       tq.getRawOne<{ qty: string }>(),
       kq.getRawOne<{ qty: string }>(),
+      rq.getRawOne<{ back: string; gone: string }>(),
     ]);
-    return { purchased: num(p?.qty), sent: num(t?.qty) + num(k?.qty) };
+    return {
+      purchased: num(p?.qty) + num(r?.back),
+      sent: num(t?.qty) + num(k?.qty) + num(r?.gone),
+    };
   }
 
   // ── Purchases ────────────────────────────────────────────────────────────
@@ -984,7 +1018,7 @@ export class InventoryService {
         });
         if (milli(purchased + dto.quantity) < milli(sent)) {
           throw new BadRequestException(
-            `${qtyText(sent)} ${item.unit.name} of "${item.name}" has already been sent to outlets. ` +
+            `${qtyText(sent)} ${item.unit.name} of "${item.name}" has already left central stock (sent out or reset). ` +
               `This purchase must be at least ${qtyText(Math.max(sent - purchased, 0))} ${item.unit.name}.`,
           );
         }
@@ -1014,7 +1048,7 @@ export class InventoryService {
       });
       if (milli(purchased) < milli(sent)) {
         throw new BadRequestException(
-          `Can't delete: ${qtyText(sent)} ${item.unit.name} of "${item.name}" has already been sent to outlets, ` +
+          `Can't delete: ${qtyText(sent)} ${item.unit.name} of "${item.name}" has already left central stock (sent out or reset), ` +
             `and without this purchase only ${qtyText(purchased)} ${item.unit.name} was bought. ` +
             `Delete or reduce those transfers first.`,
         );
@@ -1159,6 +1193,7 @@ export class InventoryService {
           .andWhere('ABS(t.total_value / t.quantity - :pu) < 0.005', {
             pu: perUnit,
           })
+          .andWhere(noResetSince('t'))
           .orderBy('t.created_at', 'ASC')
           .getOne();
         if (existing) {

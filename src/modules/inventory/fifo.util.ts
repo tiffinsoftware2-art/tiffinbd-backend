@@ -12,6 +12,7 @@ import { unitCosts } from './unit-cost.util';
  * consistent by construction.
  *
  *   consumed (central) = sent to outlets + sent to the Central Kitchen
+ *                        + set to zero by a Stock Reset
  *   consumed (outlet)  = everything that came in - what is on hand now
  */
 
@@ -127,8 +128,13 @@ export async function centralQueue(
   skip: { transferId?: string } = {},
 ): Promise<Queue> {
   const rows: { quantity: string; total_price: string }[] = await m.query(
-    'SELECT quantity, total_price FROM inventory_purchases WHERE item_id = ? ORDER BY created_at ASC, id ASC',
-    [itemId],
+    'SELECT quantity, total_price FROM (' +
+      'SELECT quantity, total_price, created_at, id FROM inventory_purchases WHERE item_id = ? ' +
+      // Stock taken back from outlets is a new layer, at what it cost there.
+      'UNION ALL SELECT quantity, value AS total_price, created_at, id FROM stock_reset_lines ' +
+      "WHERE item_id = ? AND place = 'CENTRAL' AND active = 1 AND quantity > 0" +
+      ') x ORDER BY created_at ASC, id ASC',
+    [itemId, itemId],
   );
   const [t]: { q: string | null }[] = await m.query(
     'SELECT SUM(quantity) AS q FROM inventory_transfers WHERE item_id = ?' +
@@ -139,6 +145,12 @@ export async function centralQueue(
     'SELECT SUM(quantity) AS q FROM kitchen_receipts WHERE item_id = ?',
     [itemId],
   );
+  // Set to zero by a Stock Reset: used up, like stock that was sent out.
+  const [z]: { q: string | null }[] = await m.query(
+    'SELECT SUM(-quantity) AS q FROM stock_reset_lines ' +
+      "WHERE item_id = ? AND place = 'CENTRAL' AND active = 1 AND quantity < 0",
+    [itemId],
+  );
   return {
     layers: rows
       .filter((r) => num(r.quantity) > 0)
@@ -146,10 +158,17 @@ export async function centralQueue(
         qty: num(r.quantity),
         unit: num(r.total_price) / num(r.quantity),
       })),
-    consumed: num(t?.q) + num(k?.q),
+    consumed: num(t?.q) + num(k?.q) + num(z?.q),
     fallback: await fallbackUnit(m, itemId),
   };
 }
+
+// Condition for the same-day merges: only add to an entry made after the
+// item's last Stock Reset. An older entry happened before the reset, so what
+// is sent now can't be part of it.
+export const noResetSince = (alias: string): string =>
+  'NOT EXISTS (SELECT 1 FROM stock_reset_lines srl ' +
+  `WHERE srl.item_id = ${alias}.item_id AND srl.created_at >= ${alias}.created_at)`;
 
 // ── Outlets ────────────────────────────────────────────────────────────────
 
@@ -247,8 +266,13 @@ export async function kitchenQueue(
           [itemId],
         )
       : await m.query(
-          'SELECT quantity, cost AS v FROM kitchen_productions WHERE item_id = ? ORDER BY created_at ASC, id ASC',
-          [itemId],
+          'SELECT quantity, v FROM (' +
+            'SELECT quantity, cost AS v, created_at, id FROM kitchen_productions WHERE item_id = ? ' +
+            // Taken back from outlets (Stock Reset).
+            'UNION ALL SELECT quantity, value AS v, created_at, id FROM stock_reset_lines ' +
+            "WHERE item_id = ? AND place = 'KITCHEN' AND active = 1 AND quantity > 0" +
+            ') x ORDER BY created_at ASC, id ASC',
+          [itemId, itemId],
         );
   const layers: Layer[] = rows
     .filter((r) => num(r.quantity) > 0)
@@ -300,12 +324,19 @@ export async function fifoWorth(m: EntityManager): Promise<FifoWorth> {
 
   const purchases: { item_id: string; quantity: string; total_price: string }[] =
     await m.query(
-      'SELECT item_id, quantity, total_price FROM inventory_purchases ORDER BY created_at ASC, id ASC',
+      'SELECT item_id, quantity, total_price FROM (' +
+        'SELECT item_id, quantity, total_price, created_at, id FROM inventory_purchases ' +
+        'UNION ALL SELECT item_id, quantity, value AS total_price, created_at, id FROM ' +
+        "stock_reset_lines WHERE place = 'CENTRAL' AND active = 1 AND quantity > 0" +
+        ') x ORDER BY created_at ASC, id ASC',
     );
   const outs: { item_id: string; q: string }[] = await m.query(
     'SELECT item_id, SUM(q) AS q FROM (' +
       'SELECT item_id, quantity AS q FROM inventory_transfers UNION ALL ' +
-      'SELECT item_id, quantity AS q FROM kitchen_receipts) x GROUP BY item_id',
+      'SELECT item_id, quantity AS q FROM kitchen_receipts UNION ALL ' +
+      'SELECT item_id, -quantity AS q FROM ' +
+      "stock_reset_lines WHERE place = 'CENTRAL' AND active = 1 AND quantity < 0" +
+      ') x GROUP BY item_id',
   );
   const sent = new Map(outs.map((r) => [r.item_id, num(r.q)]));
   const byItem = new Map<string, Layer[]>();
@@ -367,7 +398,9 @@ export async function fifoWorth(m: EntityManager): Promise<FifoWorth> {
     await m.query(
       'SELECT item_id, quantity, v FROM (' +
         'SELECT item_id, quantity, total_value AS v, created_at, id FROM kitchen_receipts ' +
-        'UNION ALL SELECT item_id, quantity, cost AS v, created_at, id FROM kitchen_productions' +
+        'UNION ALL SELECT item_id, quantity, cost AS v, created_at, id FROM kitchen_productions ' +
+        'UNION ALL SELECT item_id, quantity, value AS v, created_at, id FROM stock_reset_lines ' +
+        "WHERE place = 'KITCHEN' AND active = 1 AND quantity > 0" +
         ') x ORDER BY created_at ASC, id ASC',
     );
   const kLayers = new Map<string, Layer[]>();
