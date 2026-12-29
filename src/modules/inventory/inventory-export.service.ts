@@ -148,6 +148,52 @@ export class InventoryExportService {
     );
   }
 
+  // ── Item list ────────────────────────────────────────────────────────────
+
+  // Every item with what is in stock now and what it is worth.
+  async itemStock(): Promise<ReportDoc> {
+    const items = await this.inventory.findAllItems();
+    const total = money(items.reduce((s, i) => s + i.worth, 0));
+    return {
+      title: 'Inventory',
+      lines: [
+        `${items.length} item${items.length === 1 ? '' : 's'} · stock worth ${total.toLocaleString('en-IN', { minimumFractionDigits: 2 })} BDT`,
+        `Stock as it was on ${dayText(new Date())}`,
+      ],
+      tables: [
+        {
+          title: 'Stock',
+          note: 'Quantities in each item’s own unit; value in BDT.',
+          columns: [
+            { header: 'Code', width: 10 },
+            { header: 'Item', width: 26 },
+            { header: 'Category', width: 16 },
+            { header: 'Unit', width: 7 },
+            { header: 'Central', width: 11, align: 'right', kind: 'qty' },
+            { header: 'Kitchen', width: 11, align: 'right', kind: 'qty' },
+            { header: 'Outlets', width: 11, align: 'right', kind: 'qty' },
+            { header: 'Total', width: 11, align: 'right', kind: 'qty' },
+            { header: 'Value (BDT)', width: 13, align: 'right', kind: 'money' },
+            { header: 'Active', width: 7 },
+          ],
+          rows: items.map((i) => [
+            i.code,
+            i.name,
+            i.category ?? 'Uncategorised',
+            i.unit,
+            i.stock,
+            i.in_kitchen,
+            i.in_branches,
+            i.total_available,
+            money(i.worth),
+            i.is_active ? 'yes' : 'no',
+          ]),
+          footer: ['Total', '', '', '', null, null, null, null, total, ''],
+        },
+      ],
+    };
+  }
+
   // ── Purchases ────────────────────────────────────────────────────────────
 
   async purchases(opts: {

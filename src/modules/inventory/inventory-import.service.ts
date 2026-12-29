@@ -36,7 +36,9 @@ import {
   Ref,
   SheetRow,
 } from './inventory-import.plan';
+import { InventoryExportService } from './inventory-export.service';
 import { InventoryService } from './inventory.service';
+import { buildPdf } from './report-export';
 
 export interface ImportUpload {
   buffer: Buffer;
@@ -84,6 +86,7 @@ const HELP = [
   'Active: yes or no.',
   'This imports the item list only. It does not add any stock: record that under Purchases.',
   'Deleting a row does not delete the item.',
+  'The "Current stock" sheet is for reading only: an import takes nothing from it.',
 ];
 
 const text = (v: ExcelJS.CellValue): string => {
@@ -140,10 +143,17 @@ export class InventoryImportService {
   constructor(
     @InjectDataSource() private readonly ds: DataSource,
     private readonly inventory: InventoryService,
+    private readonly exporter: InventoryExportService,
   ) {}
 
-  // The current items in the import layout, to edit and import again. With no
-  // items yet it is an empty template.
+  // The item list with current stock, for printing.
+  async pdf(): Promise<Buffer> {
+    return buildPdf(await this.exporter.itemStock());
+  }
+
+  // The Excel export: the current items in the import layout, to edit and
+  // import again (with no items yet it is an empty template), and a second
+  // sheet showing current stock, which an import ignores.
   async template(): Promise<Buffer> {
     const items = await this.ds.getRepository(InventoryItem).find({
       where: { kind: 'RAW' },
@@ -177,6 +187,20 @@ export class InventoryImportService {
         reorder_quantity: numOrNull(i.reorder_quantity),
         is_active: i.is_active ? 'yes' : 'no',
       });
+    const [table] = (await this.exporter.itemStock()).tables;
+    const stock = wb.addWorksheet('Current stock', {
+      views: [{ state: 'frozen', ySplit: 1 }],
+    });
+    stock.addRow(table.columns.map((c) => c.header));
+    stock.getRow(1).font = { bold: true };
+    table.rows.forEach((r) => stock.addRow(r));
+    if (table.footer) stock.addRow(table.footer).font = { bold: true };
+    table.columns.forEach((c, i) => {
+      const column = stock.getColumn(i + 1);
+      column.width = Math.max(10, c.width);
+      if (c.kind === 'money') column.numFmt = '#,##0.00';
+      if (c.kind === 'qty') column.numFmt = '#,##0.###';
+    });
     const help = wb.addWorksheet('How to use');
     help.getColumn(1).width = 110;
     for (const line of HELP) help.addRow([line]);

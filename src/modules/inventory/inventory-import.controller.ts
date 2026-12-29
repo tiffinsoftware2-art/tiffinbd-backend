@@ -3,6 +3,7 @@ import {
   Controller,
   Get,
   Post,
+  Query,
   Res,
   UploadedFile,
   UseInterceptors,
@@ -21,23 +22,31 @@ import {
 type Upload = ImportUpload | undefined;
 const uploadOptions = { limits: { fileSize: MAX_IMPORT_BYTES } };
 
-// Excel import of the inventory item list. Follows the Inventory permission.
+const today = () =>
+  new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Dhaka' });
+
+// Export (Excel or PDF) and Excel import of the inventory item list. Follows the Inventory permission.
 @Controller('api/v1/inventory-import')
 export class InventoryImportController {
   constructor(private readonly importer: InventoryImportService) {}
 
-  @Get('template')
+  // Excel (default, the layout an import takes) or PDF.
+  @Get('export')
   @Permission('inventory', PermissionLevel.VIEW)
-  async template(@Res() res: Response) {
+  async export(@Res() res: Response, @Query('format') format?: string) {
+    const pdf = format === 'pdf';
+    const buffer = await (pdf ? this.importer.pdf() : this.importer.template());
     res.setHeader(
       'Content-Type',
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      pdf
+        ? 'application/pdf'
+        : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     );
     res.setHeader(
       'Content-Disposition',
-      'attachment; filename="inventory-items.xlsx"',
+      `attachment; filename="inventory_${today()}.${pdf ? 'pdf' : 'xlsx'}"`,
     );
-    res.end(await this.importer.template());
+    res.end(buffer);
   }
 
   @Post('preview')
