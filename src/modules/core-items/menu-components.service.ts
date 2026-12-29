@@ -11,6 +11,7 @@ import { MenuComponentDto } from './dto/menu-component.dto';
 import { CoreItem } from './entities/core-item.entity';
 import { MenuItemComponent } from './entities/menu-item-component.entity';
 import { PlatformMenuItemComponent } from './entities/platform-menu-item-component.entity';
+import { normName, partsByName } from './menu-name.util';
 
 // Which menu a combination belongs to:
 //   menu     - website menu (Menu Management, menu_items)
@@ -22,6 +23,17 @@ export interface MenuComponentView {
   core_item_name: string;
   core_item_active: boolean;
   quantity: number;
+}
+
+export interface FillResult {
+  // Platform items that got core items now.
+  filled: number;
+  // Platform items that already had their own.
+  already: number;
+  // Names with no website item of the same name that has core items.
+  no_match: string[];
+  // Names used by several website items with different core items.
+  differs: string[];
 }
 
 const num = (v: unknown): number =>
@@ -90,6 +102,12 @@ export class MenuComponentsService {
         'The same core item is listed twice. Put its full quantity on one line.',
       );
     await this.dataSource.transaction(async (m) => {
+      // Waits for a running fill of the platform menus.
+      if (kind === 'platform')
+        await m.getRepository(PlatformMenuItem).findOne({
+          where: { id: menuItemId },
+          lock: { mode: 'pessimistic_write' },
+        });
       await this.assertMenuItem(m, kind, menuItemId);
       const current = new Set(
         (await this.componentsOf(m, kind, menuItemId)).map(
@@ -138,6 +156,62 @@ export class MenuComponentsService {
       }
     });
     return this.get(kind, menuItemId);
+  }
+
+  // Gives every platform menu item that has no core items the ones of the
+  // website menu item with the same name, on all platforms. Items that already
+  // have their own are never changed.
+  async fillPlatformsFromWebsite(): Promise<FillResult> {
+    return this.dataSource.transaction(async (m) => {
+      // Locked first, so a save of one item's core items (see set) and another
+      // fill wait for this one, and what is read below is current.
+      const platformItems = await m
+        .getRepository(PlatformMenuItem)
+        .find({ lock: { mode: 'pessimistic_write' } });
+      const website = await m.getRepository(MenuItem).find();
+      const byName = partsByName(
+        website,
+        await m.getRepository(MenuItemComponent).find(),
+      );
+      const platformParts = await m
+        .getRepository(PlatformMenuItemComponent)
+        .find();
+
+      const have = new Set(platformParts.map((c) => c.platform_menu_item_id));
+      const repo = m.getRepository(PlatformMenuItemComponent);
+      const rows: PlatformMenuItemComponent[] = [];
+      const noMatch = new Set<string>();
+      const differs = new Set<string>();
+      let filled = 0;
+      let already = 0;
+      for (const item of platformItems) {
+        if (have.has(item.id)) {
+          already++;
+          continue;
+        }
+        const parts = byName.get(normName(item.name));
+        if (parts === undefined) noMatch.add(item.name);
+        else if (parts === null) differs.add(item.name);
+        else {
+          filled++;
+          for (const p of parts)
+            rows.push(
+              repo.create({
+                platform_menu_item_id: item.id,
+                core_item_id: p.core_item_id,
+                quantity: num(p.quantity),
+              }),
+            );
+        }
+      }
+      if (rows.length) await repo.save(rows);
+      return {
+        filled,
+        already,
+        no_match: [...noMatch].sort(),
+        differs: [...differs].sort(),
+      };
+    });
   }
 
   // How many menu items (website + platform) use this core item.

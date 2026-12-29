@@ -4,6 +4,7 @@ import {
   Get,
   Param,
   ParseUUIDPipe,
+  Post,
   Put,
   Query,
   Res,
@@ -101,6 +102,14 @@ export class MenuComponentsController {
   @Permission('platform_menus', PermissionLevel.VIEW)
   getPlatform(@Param('id', ParseUUIDPipe) id: string) {
     return this.components.get('platform', id);
+  }
+
+  // Fills platform items that have no core items from the website menu.
+  @Audit('PLATFORM_MENU_COMPONENTS_FILL', 'platform_menu_item')
+  @Post('platform/copy-from-website')
+  @Permission('platform_menus', PermissionLevel.EDIT)
+  fillPlatforms() {
+    return this.components.fillPlatformsFromWebsite();
   }
 
   @Audit('PLATFORM_MENU_ITEM_COMPONENTS_SET', 'platform_menu_item')

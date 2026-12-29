@@ -6,6 +6,9 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { MenuItemComponent } from '../core-items/entities/menu-item-component.entity';
+import { PlatformMenuItemComponent } from '../core-items/entities/platform-menu-item-component.entity';
+import { normName, partsByName } from '../core-items/menu-name.util';
 import { detectImageMime, MAX_MENU_IMAGE_BYTES } from '../menu/menu-image.util';
 import { MenuService } from '../menu/menu.service';
 import {
@@ -26,6 +29,8 @@ export class PlatformMenuService {
     private readonly repo: Repository<PlatformMenuItem>,
     @InjectRepository(PlatformMenuItemImage)
     private readonly imageRepo: Repository<PlatformMenuItemImage>,
+    @InjectRepository(MenuItemComponent)
+    private readonly websitePartRepo: Repository<MenuItemComponent>,
     private readonly menuService: MenuService,
   ) {}
 
@@ -145,10 +150,13 @@ export class PlatformMenuService {
   // platform is skipped, so it is safe to run again. The website menu itself
   // can hold several items with the same name; a platform menu keeps one per
   // name (the first), since (platform, name) is unique. A photo uploaded for
-  // the website item is copied too, one item at a time.
+  // the website item is copied too, one item at a time, and so is what it is
+  // "Made from", so the platform item takes the same stock. Where items sharing
+  // a name are made from different things, none is copied and the name is
+  // returned in `unclear`.
   async copyFromWebsite(
     platform: PlatformMenuSource,
-  ): Promise<{ created: number; skipped: number }> {
+  ): Promise<{ created: number; skipped: number; unclear: string[] }> {
     const [websiteItems, existing] = await Promise.all([
       this.menuService.findAllItems(),
       this.repo.find({ where: { platform }, select: ['name'] }),
@@ -172,7 +180,30 @@ export class PlatformMenuService {
       fresh.push(row);
       if (i.uploaded_image_version) photoFrom.set(row, i.id);
     }
-    if (fresh.length > 0) await this.repo.save(fresh);
+    const unclear: string[] = [];
+    if (fresh.length > 0) {
+      const byName = partsByName(
+        websiteItems,
+        await this.websitePartRepo.find(),
+      );
+      // Together, so items are never left behind without their core items.
+      await this.repo.manager.transaction(async (m) => {
+        await m.getRepository(PlatformMenuItem).save(fresh);
+        const rows: Partial<PlatformMenuItemComponent>[] = [];
+        for (const row of fresh) {
+          const parts = byName.get(normName(row.name));
+          if (parts === null) unclear.push(row.name);
+          for (const p of parts ?? [])
+            rows.push({
+              platform_menu_item_id: row.id,
+              core_item_id: p.core_item_id,
+              quantity: Number(p.quantity),
+            });
+        }
+        if (rows.length)
+          await m.getRepository(PlatformMenuItemComponent).save(rows);
+      });
+    }
     for (const [row, websiteId] of photoFrom) {
       const photo = await this.menuService.getImage(websiteId);
       if (!photo) continue;
@@ -187,6 +218,7 @@ export class PlatformMenuService {
     return {
       created: fresh.length,
       skipped: websiteItems.length - fresh.length,
+      unclear,
     };
   }
 

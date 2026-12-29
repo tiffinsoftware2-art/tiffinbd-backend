@@ -13,7 +13,11 @@ type Row = {
   category: string | null;
 };
 
-function setup(rows: Row[] = [], websiteItems: unknown[] = []) {
+function setup(
+  rows: Row[] = [],
+  websiteItems: unknown[] = [],
+  websiteParts: unknown[] = [],
+) {
   const repo = {
     find: jest
       .fn()
@@ -64,15 +68,33 @@ function setup(rows: Row[] = [], websiteItems: unknown[] = []) {
       mime_type: 'image/jpeg',
     }),
   };
+  const websitePartRepo = {
+    find: jest.fn().mockResolvedValue(websiteParts),
+  };
+  const platformPartRepo = {
+    save: jest.fn().mockImplementation((x: unknown) => Promise.resolve(x)),
+  };
+  // A transaction hands out the same fake repositories.
+  Object.assign(repo, {
+    manager: {
+      transaction: (work: (m: unknown) => Promise<void>) =>
+        work({
+          getRepository: (e: { name: string }) =>
+            e.name === 'PlatformMenuItem' ? repo : platformPartRepo,
+        }),
+    },
+  });
   return {
     service: new PlatformMenuService(
       repo as never,
       imageRepo as never,
+      websitePartRepo as never,
       menu as never,
     ),
     repo,
     imageRepo,
     photos,
+    platformPartRepo,
   };
 }
 
@@ -166,7 +188,7 @@ describe('PlatformMenuService', () => {
       website,
     );
     const result = await service.copyFromWebsite('FOODPANDA');
-    expect(result).toEqual({ created: 1, skipped: 1 });
+    expect(result).toEqual({ created: 1, skipped: 1, unclear: [] });
     expect(repo.save).toHaveBeenCalledWith([
       expect.objectContaining({
         platform: 'FOODPANDA',
@@ -185,7 +207,7 @@ describe('PlatformMenuService', () => {
     ];
     const { service, repo } = setup([], website);
     const result = await service.copyFromWebsite('PATHAO');
-    expect(result).toEqual({ created: 1, skipped: 2 });
+    expect(result).toEqual({ created: 1, skipped: 2, unclear: [] });
     expect(repo.save).toHaveBeenCalledWith([
       expect.objectContaining({ name: 'Corn Dog', price: 179 }),
     ]);
@@ -210,6 +232,29 @@ describe('PlatformMenuService', () => {
     });
     await service.copyFromWebsite('FOODPANDA');
     expect([...photos.keys()]).toEqual(['new-Burger']);
+  });
+
+  it('copy-from-website copies what each item is made from', async () => {
+    const website = [
+      { id: 'w1', name: 'Fried rice', price: '199.00', category: null },
+      { id: 'w2', name: 'Water', price: '20.00', category: null },
+    ];
+    const parts = [
+      { menu_item_id: 'w1', core_item_id: 'c1', quantity: '2.000' },
+    ];
+    const { service, repo, platformPartRepo } = setup([], website, parts);
+    repo.save.mockImplementation((xs: { name: string; id?: string }[]) => {
+      xs.forEach((x) => (x.id = `new-${x.name}`));
+      return Promise.resolve(xs);
+    });
+    await service.copyFromWebsite('FOODIE');
+    expect(platformPartRepo.save).toHaveBeenCalledWith([
+      {
+        platform_menu_item_id: 'new-Fried rice',
+        core_item_id: 'c1',
+        quantity: 2,
+      },
+    ]);
   });
 
   it('saves a JPEG photo and refuses other files', async () => {

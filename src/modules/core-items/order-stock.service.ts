@@ -21,16 +21,16 @@ import {
   OrderCoreItemStatus,
 } from './entities/order-core-item.entity';
 import { PlatformMenuItemComponent } from './entities/platform-menu-item-component.entity';
+import { normName } from './menu-name.util';
 
 const num = (v: unknown): number =>
   v === null || v === undefined ? 0 : Number(v);
 const milli = (v: number): number => Math.round(v * 1000);
 const money = (v: number): number => Math.round(v * 100) / 100;
-const norm = (v: string): string => v.trim().replace(/\s+/g, ' ').toLowerCase();
 
 // Takeaway orders never touch stock.
 const NO_STOCK_SOURCES = new Set<string>([OrderSource.TIFFIN_TAKEAWAY]);
-// Orders taken on a platform's own menu (matched to it by item name).
+// Sources with their own menu (matched to it by item name).
 const PLATFORM_SOURCES = new Set<string>([
   OrderSource.FOODPANDA,
   OrderSource.PATHAO,
@@ -444,6 +444,9 @@ export class OrderStockService {
   // ── Helpers ──────────────────────────────────────────────────────────────
 
   // Each order line → its menu item and that item's core items.
+  // Platform orders use that platform's menu. A line that isn't on it uses the
+  // website menu: Manual Order Entry offers the website menu for a platform
+  // that has no menu of its own yet.
   private async matchLines(
     m: EntityManager,
     order: Order,
@@ -459,65 +462,93 @@ export class OrderStockService {
     }));
     if (lines.length === 0) return lines;
 
-    if (PLATFORM_SOURCES.has(order.source)) {
-      const menu = await m.getRepository(PlatformMenuItem).findBy({
-        platform: order.source as unknown as PlatformMenuItem['platform'],
-      });
-      const byName = new Map(menu.map((p) => [norm(p.name), p.id]));
+    // Platform names are unique per platform. If every item of a platform is
+    // switched off, Manual Order Entry offers the website menu, so that is
+    // looked at first and the switched-off items only after it.
+    const platformMenu = PLATFORM_SOURCES.has(order.source)
+      ? await m.getRepository(PlatformMenuItem).findBy({
+          platform: order.source as unknown as PlatformMenuItem['platform'],
+        })
+      : [];
+    const matchPlatform = () => {
+      const byName = new Map(platformMenu.map((p) => [normName(p.name), p.id]));
       for (const l of lines) {
-        const id = byName.get(norm(l.name));
+        if (l.menuItemId) continue;
+        const id = byName.get(normName(l.name));
         if (id) {
           l.menuKind = 'platform';
           l.menuItemId = id;
         }
       }
-      const ids = [
-        ...new Set(
-          lines.map((l) => l.menuItemId).filter((x): x is string => !!x),
-        ),
-      ];
-      const comps = ids.length
-        ? await m
-            .getRepository(PlatformMenuItemComponent)
-            .findBy({ platform_menu_item_id: In(ids) })
-        : [];
-      for (const l of lines)
-        l.parts = comps
-          .filter((c) => c.platform_menu_item_id === l.menuItemId)
-          .map((c) => ({
-            coreItemId: c.core_item_id,
-            perOne: num(c.quantity),
-          }));
-      return lines;
-    }
+    };
+    if (platformMenu.some((p) => p.is_active)) matchPlatform();
 
     // Website menu: website orders by item id (then name); WhatsApp / phone /
-    // other manual orders by name.
-    const menu = await m.getRepository(MenuItem).find();
-    const byExt = new Map(menu.map((mi) => [mi.external_id, mi.id]));
-    const byName = new Map(menu.map((mi) => [norm(mi.name), mi.id]));
-    lines.forEach((l, i) => {
-      const ext = items[i]?.externalItemId;
-      const id = (ext && byExt.get(ext)) || byName.get(norm(l.name));
-      if (id) {
-        l.menuKind = 'menu';
-        l.menuItemId = id;
-      }
-    });
-    const ids = [
+    // other manual orders, and platform lines not matched above, by name.
+    if (lines.some((l) => !l.menuItemId)) {
+      const menu = await m.getRepository(MenuItem).find();
+      const byExt = new Map(menu.map((mi) => [mi.external_id, mi.id]));
+      // Which items have core items: decides between items sharing a name.
+      const made = new Set(
+        (
+          await m
+            .getRepository(MenuItemComponent)
+            .find({ select: { menu_item_id: true } })
+        ).map((c) => c.menu_item_id),
+      );
+      lines.forEach((l, i) => {
+        if (l.menuItemId) return;
+        const ext = items[i]?.externalItemId;
+        let id = ext ? byExt.get(ext) : undefined;
+        if (!id) {
+          // Same name: the one at the price on the order, then one that has
+          // core items.
+          const score = (mi: MenuItem) =>
+            (money(num(mi.price)) === money(num(items[i]?.price)) ? 2 : 0) +
+            (made.has(mi.id) ? 1 : 0);
+          id = menu
+            .filter((mi) => normName(mi.name) === normName(l.name))
+            .sort((x, y) => score(y) - score(x))[0]?.id;
+        }
+        if (id) {
+          l.menuKind = 'menu';
+          l.menuItemId = id;
+        }
+      });
+    }
+    matchPlatform();
+
+    const idsOf = (kind: 'menu' | 'platform') => [
       ...new Set(
-        lines.map((l) => l.menuItemId).filter((x): x is string => !!x),
+        lines
+          .filter((l) => l.menuKind === kind)
+          .map((l) => l.menuItemId as string),
       ),
     ];
-    const comps = ids.length
+    const websiteIds = idsOf('menu');
+    const platformIds = idsOf('platform');
+    const websiteParts = websiteIds.length
       ? await m
           .getRepository(MenuItemComponent)
-          .findBy({ menu_item_id: In(ids) })
+          .findBy({ menu_item_id: In(websiteIds) })
       : [];
-    for (const l of lines)
-      l.parts = comps
-        .filter((c) => c.menu_item_id === l.menuItemId)
-        .map((c) => ({ coreItemId: c.core_item_id, perOne: num(c.quantity) }));
+    const platformParts = platformIds.length
+      ? await m
+          .getRepository(PlatformMenuItemComponent)
+          .findBy({ platform_menu_item_id: In(platformIds) })
+      : [];
+    for (const l of lines) {
+      const comps: { core_item_id: string; quantity: number }[] =
+        l.menuKind === 'platform'
+          ? platformParts.filter(
+              (c) => c.platform_menu_item_id === l.menuItemId,
+            )
+          : websiteParts.filter((c) => c.menu_item_id === l.menuItemId);
+      l.parts = comps.map((c) => ({
+        coreItemId: c.core_item_id,
+        perOne: num(c.quantity),
+      }));
+    }
     return lines;
   }
 
