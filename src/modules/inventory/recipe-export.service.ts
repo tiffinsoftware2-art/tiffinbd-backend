@@ -24,7 +24,7 @@ export interface RecipeFile {
 const num = (v: unknown) => (v === null || v === undefined ? 0 : Number(v));
 const ymd = (d: Date) =>
   new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(d);
-const stamp = () =>
+export const stamp = () =>
   new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Asia/Dhaka',
     day: '2-digit',

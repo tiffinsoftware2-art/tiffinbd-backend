@@ -38,7 +38,8 @@ import {
 } from './inventory-import.plan';
 import { InventoryExportService } from './inventory-export.service';
 import { InventoryService } from './inventory.service';
-import { buildPdf } from './report-export';
+import { stamp } from './recipe-export.service';
+import { buildPdf, buildXlsx, Col } from './report-export';
 
 export interface ImportUpload {
   buffer: Buffer;
@@ -75,6 +76,13 @@ const COLUMNS: {
   },
   { key: 'is_active', header: 'Active', width: 9 },
 ];
+
+const NUMBERS: Partial<Record<ImportColumn, Col['kind']>> = {
+  default_quantity: 'qty',
+  default_price: 'money',
+  reorder_level: 'qty',
+  reorder_quantity: 'qty',
+};
 
 const HELP = [
   'One row per item on the Items sheet. New items need a name, a category and a unit.',
@@ -160,47 +168,49 @@ export class InventoryImportService {
       relations: { unit: true, alt_unit: true, category: true },
       order: { name: 'ASC' },
     });
+    const [stock] = (await this.exporter.itemStock()).tables;
+    // The same look as the recipe exports: title, date, coloured headings.
+    const styled = await buildXlsx({
+      title: 'Inventory items',
+      lines: [`${items.length} item(s) · exported ${stamp()}`],
+      tables: [
+        {
+          title: 'Items',
+          columns: COLUMNS.map((c) => ({
+            header: c.header,
+            width: c.width,
+            kind: NUMBERS[c.key],
+          })),
+          rows: items.map((i) => [
+            i.code,
+            i.name,
+            i.category?.name ?? '',
+            i.unit?.name ?? '',
+            i.alt_unit?.name ?? '',
+            numOrNull(i.alt_per_base),
+            numOrNull(i.default_quantity),
+            numOrNull(i.default_price),
+            numOrNull(i.reorder_level),
+            numOrNull(i.reorder_quantity),
+            i.is_active ? 'yes' : 'no',
+          ]),
+        },
+        { ...stock, title: 'Current stock', note: undefined },
+      ],
+    });
     const wb = new ExcelJS.Workbook();
-    const ws = wb.addWorksheet('Items', {
-      views: [{ state: 'frozen', ySplit: 1 }],
-    });
-    ws.columns = COLUMNS.map((c) => ({
-      header: c.header,
-      key: c.key,
-      width: c.width,
-    }));
-    ws.getRow(1).font = { bold: true };
-    // Text, so codes and names are never turned into numbers or dates.
-    ws.getColumn('code').numFmt = '@';
-    ws.getColumn('name').numFmt = '@';
-    for (const i of items)
-      ws.addRow({
-        code: i.code,
-        name: i.name,
-        category: i.category?.name ?? '',
-        unit: i.unit?.name ?? '',
-        alt_unit: i.alt_unit?.name ?? '',
-        alt_per_base: numOrNull(i.alt_per_base),
-        default_quantity: numOrNull(i.default_quantity),
-        default_price: numOrNull(i.default_price),
-        reorder_level: numOrNull(i.reorder_level),
-        reorder_quantity: numOrNull(i.reorder_quantity),
-        is_active: i.is_active ? 'yes' : 'no',
-      });
-    const [table] = (await this.exporter.itemStock()).tables;
-    const stock = wb.addWorksheet('Current stock', {
-      views: [{ state: 'frozen', ySplit: 1 }],
-    });
-    stock.addRow(table.columns.map((c) => c.header));
-    stock.getRow(1).font = { bold: true };
-    table.rows.forEach((r) => stock.addRow(r));
-    if (table.footer) stock.addRow(table.footer).font = { bold: true };
-    table.columns.forEach((c, i) => {
-      const column = stock.getColumn(i + 1);
-      column.width = Math.max(10, c.width);
-      if (c.kind === 'money') column.numFmt = '#,##0.00';
-      if (c.kind === 'qty') column.numFmt = '#,##0.###';
-    });
+    await wb.xlsx.load(styled as unknown as ExcelJS.Buffer);
+    // Text, so codes and names typed below are never turned into numbers.
+    const ws = wb.getWorksheet('Items');
+    if (ws) {
+      ws.getColumn(1).numFmt = '@';
+      ws.getColumn(2).numFmt = '@';
+    }
+    // The stock sheet also lists kitchen products, so it has its own count.
+    const current = wb.getWorksheet('Current stock');
+    if (current)
+      current.getCell('A2').value =
+        `${stock.rows.length} item(s) · exported ${stamp()}`;
     const help = wb.addWorksheet('How to use');
     help.getColumn(1).width = 110;
     for (const line of HELP) help.addRow([line]);
