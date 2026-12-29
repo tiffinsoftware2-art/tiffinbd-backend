@@ -77,6 +77,10 @@ import {
   BranchItemLevel,
   RefillRequest,
 } from './modules/inventory/entities/stock-levels.entities';
+import {
+  StockReset,
+  StockResetLine,
+} from './modules/inventory/entities/stock-reset.entities';
 import { BranchStockMovement } from './modules/inventory/entities/branch-stock-movement.entity';
 import { CoreItem } from './modules/core-items/entities/core-item.entity';
 import { CoreItemIngredient } from './modules/core-items/entities/core-item-ingredient.entity';
@@ -149,6 +153,8 @@ import { CoreItemsModule } from './modules/core-items/core-items.module';
           BranchTransfer,
           BranchItemLevel,
           RefillRequest,
+          StockReset,
+          StockResetLine,
           CoreItem,
           CoreItemIngredient,
           MenuItemComponent,

@@ -2,6 +2,11 @@ import {
   BranchStockMovement,
   BranchStockMovementType,
 } from './entities/branch-stock-movement.entity';
+import {
+  StockPlace,
+  StockResetAction,
+  StockResetLine,
+} from './entities/stock-reset.entities';
 import { InventoryPurchase } from './entities/inventory-purchase.entity';
 import { InventoryTransfer } from './entities/inventory-transfer.entity';
 import {
@@ -73,13 +78,22 @@ interface Ev {
   onCost?: (cost: number) => void;
   // Signed fields (stock counts): in = +, out = -.
   signed?: boolean;
+  // Counts the other way in its field: stock taken back from outlets makes
+  // central's "sent" smaller.
+  negate?: boolean;
   ref?: string;
 }
 
 class Queue {
   private layers: { q: number; u: number }[] = [];
   private head = 0;
+  // Taken beyond what was there (oversold). The next stock in covers this
+  // first, so a place with nothing on hand is never worth anything.
+  private short = 0;
   add(q: number, u: number) {
+    const cover = Math.min(this.short, q);
+    this.short -= cover;
+    q -= cover;
     if (q > 1e-9) this.layers.push({ q, u });
   }
   take(qty: number, fallback: number): number {
@@ -93,7 +107,10 @@ class Queue {
       need -= t;
       if (l.q <= 1e-9) this.head++;
     }
-    if (need > 1e-9) cost += need * fallback;
+    if (need > 1e-9) {
+      cost += need * fallback;
+      this.short += need;
+    }
     return cost;
   }
   value(): number {
@@ -121,7 +138,7 @@ function replay(
     if (e.dir === 'in') {
       const v = e.qty * (e.unit ?? fallback);
       q.add(e.qty, e.unit ?? fallback);
-      if (inWindow) flow[e.field] += v;
+      if (inWindow) flow[e.field] += e.negate ? -v : v;
     } else {
       const cost = q.take(e.qty, fallback);
       e.onCost?.(cost);
@@ -139,11 +156,34 @@ export interface ReportData {
   productions: KitchenProduction[]; // with inputs
   kitchenTransfers: KitchenTransfer[];
   movements: BranchStockMovement[]; // all of them
+  resets: StockResetLine[]; // active CENTRAL and KITCHEN lines, with reset
   itemKind: Map<string, 'RAW' | 'FINAL'>;
   fallback: Map<string, number>; // average price per unit, by item
 }
 
 const t = (d: Date | string): number => new Date(d).getTime();
+
+// A Stock Reset at central or in the kitchen. Set to zero is a correction;
+// taken back from outlets undoes part of what was sent.
+function resetEvent(l: StockResetLine): Ev {
+  const q = num(l.quantity);
+  const base = {
+    at: t(l.reset.created_at),
+    created: t(l.created_at),
+    qty: Math.abs(q),
+  };
+  if (l.reset.action === StockResetAction.RETURN)
+    return {
+      ...base,
+      field: 'sent',
+      dir: 'in',
+      unit: num(l.value) / q,
+      negate: true,
+    };
+  return q > 0
+    ? { ...base, field: 'corrections', dir: 'in' }
+    : { ...base, field: 'corrections', dir: 'out', signed: true };
+}
 
 // Keys: `main:${itemId}`, `kitchen:${itemId}`, `${branchId}:${itemId}`.
 export function valueStock(
@@ -194,6 +234,8 @@ export function valueStock(
       dir: 'out',
       onCost: (c) => receiptCost.set(r.id, c),
     });
+  for (const l of d.resets)
+    if (l.place === StockPlace.CENTRAL) ev(mainEv, l.item_id, resetEvent(l));
   for (const [itemId, list] of mainEv)
     out.set(`main:${itemId}`, replay(list, F, T, fb(itemId)));
 
@@ -244,6 +286,9 @@ export function valueStock(
       dir: 'out',
       onCost: (c) => kTransferCost.set(k.id, c),
     });
+  for (const l of d.resets)
+    if (l.place === StockPlace.KITCHEN)
+      ev(kitchenEv, l.item_id, resetEvent(l));
   // Raw items first, so the cost of each production is known for final items.
   const rawIds = [...kitchenEv.keys()].filter(
     (id) => d.itemKind.get(id) !== 'FINAL',
@@ -333,6 +378,15 @@ export function valueStock(
       case BranchStockMovementType.OUTLET_OUT:
         ev(outletEv, key, { ...base, field: 'moved_out', dir: 'out' });
         break;
+      case BranchStockMovementType.RETURN_OUT:
+        ev(outletEv, key, {
+          ...base,
+          field: 'received',
+          dir: 'out',
+          signed: true,
+        });
+        break;
+      case BranchStockMovementType.RESET:
       case BranchStockMovementType.ADJUSTMENT:
         ev(
           outletEv,

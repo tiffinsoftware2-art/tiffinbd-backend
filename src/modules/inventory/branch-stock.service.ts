@@ -1,5 +1,5 @@
 import { itemDefaultQty } from './unit-cost.util';
-import { branchTakeCost } from './fifo.util';
+import { branchTakeCost, noResetSince } from './fifo.util';
 import {
   BadRequestException,
   ForbiddenException,
@@ -611,6 +611,14 @@ export class BranchStockService {
           'Stock moved between outlets is changed from Branch Stock → Outlet transfers.',
         );
       }
+      if (
+        mv.type === BranchStockMovementType.RESET ||
+        mv.type === BranchStockMovementType.RETURN_OUT
+      ) {
+        throw new BadRequestException(
+          'This was made by a Stock Reset. The Super Admin can undo it on the Stock Reset page.',
+        );
+      }
       if (mv.type === BranchStockMovementType.KITCHEN_IN) {
         throw new BadRequestException(
           'Stock received from the Central Kitchen can only be changed from Central Kitchen → Send to outlets.',
@@ -705,6 +713,7 @@ export class BranchStockService {
         .andWhere(`DATE(${dhakaShiftExpr('t.transferred_at')}) = :day`, {
           day: toDhakaDateStr(when),
         })
+        .andWhere(noResetSince('t'))
         .getMany()
         .then(async (rows) => {
           // Merge only into a transfer at the same price (same FIFO layer).

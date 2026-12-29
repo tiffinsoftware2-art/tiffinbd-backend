@@ -61,6 +61,7 @@ export class BranchesRepository {
       ['platform outlets', 'platform_outlets', 'branchId'],
       ['inventory transfers', 'inventory_transfers', 'branch_id'],
       ['stock entries', 'branch_stock_movements', 'branch_id'],
+      ['stock resets', 'stock_reset_lines', 'branch_id'],
       ['core items', 'branch_core_items', 'branch_id'],
       ['kitchen deliveries', 'kitchen_transfers', 'branch_id'],
       ['outlet transfers sent', 'branch_transfers', 'from_branch_id'],
