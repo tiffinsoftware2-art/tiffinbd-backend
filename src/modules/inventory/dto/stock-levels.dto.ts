@@ -1,4 +1,5 @@
 import {
+  IsIn,
   IsNumber,
   IsOptional,
   IsString,
@@ -41,6 +42,12 @@ export class CreateRefillDto {
   @IsNumber({ maxDecimalPlaces: 3 })
   @Min(0.001)
   quantity: number;
+
+  // Who to ask. Empty = final products from the Central Kitchen, raw items
+  // from the central store.
+  @IsOptional()
+  @IsIn(['CENTRAL', 'KITCHEN'])
+  source?: 'CENTRAL' | 'KITCHEN';
 
   @IsOptional()
   @IsString()

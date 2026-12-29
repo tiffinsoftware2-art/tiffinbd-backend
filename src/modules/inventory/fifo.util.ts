@@ -257,6 +257,9 @@ export async function kitchenQueue(
   m: EntityManager,
   itemId: string,
   kind: 'RAW' | 'FINAL',
+  // From a locked kitchen row, when the caller has one: a plain read can be
+  // older than it inside a transaction.
+  lockedOnHand?: number,
 ): Promise<Queue> {
   const fallback = await fallbackUnit(m, itemId);
   const rows: { quantity: string; v: string | null }[] =
@@ -281,7 +284,7 @@ export async function kitchenQueue(
       unit:
         r.v !== null && r.v !== undefined ? num(r.v) / num(r.quantity) : fallback,
     }));
-  const onHand = await kitchenOnHand(m, itemId);
+  const onHand = lockedOnHand ?? (await kitchenOnHand(m, itemId));
   const totalIn = layers.reduce((s, l) => s + l.qty, 0);
   let consumed = totalIn - Math.max(onHand, 0);
   if (consumed < 0) {

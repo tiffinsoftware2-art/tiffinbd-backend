@@ -54,8 +54,9 @@ export type RefillSource = 'CENTRAL' | 'KITCHEN';
 export type RefillStatus = 'PENDING' | 'FULFILLED' | 'REJECTED' | 'CANCELLED';
 
 // An outlet asking for more of an item. Raw items are asked of the central
-// store, final products of the Central Kitchen. Fulfilling it sends the
-// stock (a normal transfer); it can also be rejected or cancelled.
+// store or the Central Kitchen, final products of the Central Kitchen.
+// Fulfilling it sends the stock (a normal transfer); it can also be rejected
+// or cancelled.
 @Entity('refill_requests')
 @Index('IDX_refill_requests_branch', ['branch_id'])
 @Index('IDX_refill_requests_status', ['status'])

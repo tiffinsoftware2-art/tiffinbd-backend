@@ -191,7 +191,8 @@ export class KitchenProductionInput {
   cost: number;
 }
 
-// Final products sent from the kitchen to an outlet. Takes them out of the
+// Final products (or, for a refill request, raw materials) sent from the
+// kitchen to an outlet. Takes them out of the
 // kitchen's stock and adds them to the outlet's (a KITCHEN_IN movement).
 @Entity('kitchen_transfers')
 @Index('IDX_kitchen_transfers_item', ['item_id'])

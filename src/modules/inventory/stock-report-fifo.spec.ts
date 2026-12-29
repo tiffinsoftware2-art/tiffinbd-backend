@@ -3,6 +3,7 @@ import {
   BranchStockMovementType,
 } from './entities/branch-stock-movement.entity';
 import { InventoryPurchase } from './entities/inventory-purchase.entity';
+import { KitchenReceipt, KitchenTransfer } from './entities/kitchen.entities';
 import {
   StockPlace,
   StockReset,
@@ -66,6 +67,42 @@ const report = (d: Partial<ReportData>) =>
     day(1),
     day(31),
   );
+
+describe('valueStock with raw materials sent on by the kitchen', () => {
+  it('moves their cost from central to the kitchen to the outlet once', () => {
+    const v = report({
+      purchases: [purchase(2, 10, 50)],
+      receipts: [
+        {
+          id: 'r',
+          item_id: 'i',
+          quantity: 6,
+          total_value: 30,
+          received_at: day(3),
+          created_at: day(3),
+        } as KitchenReceipt,
+      ],
+      kitchenTransfers: [
+        {
+          id: 'k',
+          item_id: 'i',
+          quantity: 4,
+          transferred_at: day(4),
+          created_at: day(4),
+        } as KitchenTransfer,
+      ],
+      movements: [
+        {
+          ...move(4, BranchStockMovementType.KITCHEN_IN, 4, 20),
+          kitchen_transfer_id: 'k',
+        },
+      ],
+    });
+    expect(v.get('main:i')!.close).toBe(20);
+    expect(v.get('kitchen:i')!.close).toBe(10);
+    expect(v.get('b:i')!.close).toBe(20);
+  });
+});
 
 describe('valueStock with Stock Resets', () => {
   it('counts central stock set to zero as a correction', () => {

@@ -63,7 +63,8 @@ export interface KitchenHistoryRow {
 }
 
 // Central Kitchen (D): a sub-store of central. Receives raw materials from
-// central, makes final products with kitchen recipes, sends them to outlets.
+// central, makes final products with kitchen recipes, sends them to outlets
+// (and raw materials too, when an outlet asks the kitchen for them).
 // Its stock (kitchen_stock) never goes below zero.
 @Injectable()
 export class KitchenService {
@@ -441,7 +442,13 @@ export class KitchenService {
 
   // ── Kitchen → outlets ────────────────────────────────────────────────────
 
-  async send(dto: KitchenSendDto, userId: string | null) {
+  // `allowRaw`: only for a branch's refill request - the direct "send to
+  // outlets" screen sends final products only.
+  async send(
+    dto: KitchenSendDto,
+    userId: string | null,
+    opts: { allowRaw?: boolean } = {},
+  ) {
     const branchIds = dto.lines.map((l) => l.branch_id);
     if (new Set(branchIds).size !== branchIds.length)
       throw new BadRequestException(
@@ -449,7 +456,7 @@ export class KitchenService {
       );
     await this.dataSource.transaction(async (m) => {
       const item = await this.inventory.lockItem(m, dto.item_id);
-      if (item.kind !== 'FINAL')
+      if (item.kind !== 'FINAL' && !opts.allowRaw)
         throw new BadRequestException(
           `"${item.name}" is a raw material; the kitchen sends final products to outlets.`,
         );
@@ -464,8 +471,17 @@ export class KitchenService {
           throw new BadRequestException(`Outlet "${b.name}" is inactive.`);
       }
       const total = dto.lines.reduce((s, l) => s + l.quantity, 0);
-      // FIFO: the oldest batch made is sent first, at what it cost to make.
-      const kq = await kitchenQueue(m, item.id, 'FINAL');
+      // FIFO: the oldest batch made (raw materials: the oldest received) is
+      // sent first, at what it cost. A raw material's row is locked first:
+      // production uses it too.
+      const locked =
+        item.kind === 'RAW' ? await this.lockKitchenRow(m, item.id) : null;
+      const kq = await kitchenQueue(
+        m,
+        item.id,
+        item.kind,
+        locked ? num(locked.quantity) : undefined,
+      );
       let usedSoFar = kq.consumed;
       await this.changeKitchen(
         m,

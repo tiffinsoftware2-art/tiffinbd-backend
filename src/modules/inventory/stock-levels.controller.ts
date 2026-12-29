@@ -42,6 +42,15 @@ export class StockLevelsController {
     });
   }
 
+  @Get('needs')
+  @Permission('branch_stock', VIEW)
+  needs(
+    @CurrentUser() user: JwtPayload,
+    @Query('branch_id') branchId?: string,
+  ) {
+    return this.levels.needs(user, branchId || undefined);
+  }
+
   @Audit('OUTLET_MIN_SET', 'branch_item_level')
   @Put('outlet')
   @Permission('branch_stock', EDIT)

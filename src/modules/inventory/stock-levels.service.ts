@@ -10,6 +10,10 @@ import { DataSource, In } from 'typeorm';
 import { BRANCH_BOUND_ROLES } from '../../common/permissions/permission-catalog';
 import type { JwtPayload } from '../auth/auth.service';
 import { Branch } from '../branches/entities/branch.entity';
+import { BranchCoreItem } from '../core-items/entities/branch-core-item.entity';
+import { CoreItemIngredient } from '../core-items/entities/core-item-ingredient.entity';
+import { MenuItemComponent } from '../core-items/entities/menu-item-component.entity';
+import { PlatformMenuItemComponent } from '../core-items/entities/platform-menu-item-component.entity';
 import { BranchStockService } from './branch-stock.service';
 import {
   CreateRefillDto,
@@ -18,6 +22,7 @@ import {
 } from './dto/stock-levels.dto';
 import { BranchStock } from './entities/branch-stock.entity';
 import { InventoryItem } from './entities/inventory-item.entity';
+import { KitchenStock } from './entities/kitchen.entities';
 import {
   BranchItemLevel,
   RefillRequest,
@@ -25,6 +30,7 @@ import {
 } from './entities/stock-levels.entities';
 import { InventoryService } from './inventory.service';
 import { KitchenService } from './kitchen.service';
+import { computeNeeds, DEFAULT_PORTIONS, NeedStatus } from './stock-needs.util';
 import { unitCosts } from './unit-cost.util';
 
 const num = (v: unknown): number =>
@@ -49,6 +55,24 @@ export interface OutletLevelRow {
   // Raw items come from central, final products from the Central Kitchen.
   source: RefillSource;
   pending_request_id: string | null;
+}
+
+// One item an outlet is short of.
+export interface NeedRow {
+  item_id: string;
+  item_name: string;
+  unit: string;
+  kind: 'RAW' | 'FINAL';
+  on_hand: number;
+  needed: number;
+  status: NeedStatus;
+  // Core items made with it.
+  used_in: string[];
+  suggested: number;
+  // Who can be asked, and whether they have any now (not how much).
+  central: { allowed: boolean; has_stock: boolean };
+  kitchen: { allowed: boolean; has_stock: boolean };
+  pending: { id: string; source: RefillSource; quantity: number } | null;
 }
 
 // Outlet minimums (reorder levels), low stock, refill requests, and the
@@ -155,6 +179,130 @@ export class StockLevelsService {
     return { deleted: true };
   }
 
+  // ── What the outlet is short of ──────────────────────────────────────────
+
+  // Every ingredient of the core items the outlet makes (assigned to it, or
+  // part of any menu item), and every item at or below its minimum, that the
+  // outlet doesn't have enough of.
+  async needs(user: JwtPayload, requested?: string): Promise<NeedRow[]> {
+    const branchId = this.requireBranch(user, requested);
+    const ds = this.dataSource;
+    const branch = await ds.getRepository(Branch).findOneBy({ id: branchId });
+    if (!branch) throw new NotFoundException(`Outlet ${branchId} not found`);
+    if (!branch.is_active) return [];
+
+    const [assigned, menuParts, platformParts, levels, stock, pending] =
+      await Promise.all([
+        ds.getRepository(BranchCoreItem).findBy({ branch_id: branchId }),
+        ds.getRepository(MenuItemComponent).find(),
+        ds.getRepository(PlatformMenuItemComponent).find(),
+        ds.getRepository(BranchItemLevel).find({
+          where: { branch_id: branchId },
+          relations: { item: { unit: true } },
+        }),
+        ds.getRepository(BranchStock).findBy({ branch_id: branchId }),
+        ds
+          .getRepository(RefillRequest)
+          .findBy({ branch_id: branchId, status: 'PENDING' }),
+      ]);
+    const portions = new Map(
+      assigned.map((a) => [a.core_item_id, num(a.min_quantity)]),
+    );
+    const coreIds = [
+      ...new Set(
+        [...assigned, ...menuParts, ...platformParts].map(
+          (x) => x.core_item_id,
+        ),
+      ),
+    ];
+    const recipe = coreIds.length
+      ? await ds.getRepository(CoreItemIngredient).find({
+          where: { core_item_id: In(coreIds) },
+          relations: { core_item: true, item: { unit: true } },
+        })
+      : [];
+    const lines = recipe.filter((r) => r.core_item?.is_active);
+
+    const items = new Map<string, InventoryItem>(
+      [...lines, ...levels].map((x) => [x.item_id, x.item]),
+    );
+    const needs = computeNeeds({
+      lines: lines.map((r) => ({
+        item_id: r.item_id,
+        core_item_name: r.core_item.name,
+        quantity: num(r.quantity),
+        portions: portions.get(r.core_item_id) ?? DEFAULT_PORTIONS,
+      })),
+      minimums: levels.map((l) => ({
+        item_id: l.item_id,
+        min: num(l.min_quantity),
+        reorder_quantity:
+          l.reorder_quantity === null ? null : num(l.reorder_quantity),
+      })),
+      onHand: new Map(stock.map((x) => [x.item_id, num(x.quantity)])),
+    }).filter((n) => items.get(n.item_id)?.is_active);
+    if (needs.length === 0) return [];
+
+    const ids = needs.map((n) => n.item_id);
+    const [central, kitchen] = await Promise.all([
+      this.centralHas(ids),
+      this.kitchenHas(ids),
+    ]);
+    const pend = new Map(pending.map((p) => [p.item_id, p]));
+    return needs
+      .map((n): NeedRow => {
+        const item = items.get(n.item_id)!;
+        const p = pend.get(n.item_id);
+        const raw = item.kind === 'RAW';
+        return {
+          item_id: n.item_id,
+          item_name: item.name,
+          unit: item.unit?.name ?? '',
+          kind: item.kind,
+          on_hand: n.on_hand,
+          needed: n.needed,
+          status: n.status,
+          used_in: n.used_in,
+          suggested: n.suggested,
+          central: { allowed: raw, has_stock: raw && central.has(n.item_id) },
+          kitchen: { allowed: true, has_stock: kitchen.has(n.item_id) },
+          pending: p
+            ? { id: p.id, source: p.source, quantity: num(p.quantity) }
+            : null,
+        };
+      })
+      .sort(
+        (a, b) =>
+          Number(b.status === 'OUT') - Number(a.status === 'OUT') ||
+          a.item_name.localeCompare(b.item_name),
+      );
+  }
+
+  // Which of these items the central store has (its own stock: not what went
+  // to the kitchen).
+  private async centralHas(ids: string[]): Promise<Set<string>> {
+    const rows: { item_id: string; q: string }[] = await this.dataSource.query(
+      'SELECT item_id, SUM(q) AS q FROM (' +
+        'SELECT item_id, quantity AS q FROM inventory_purchases WHERE item_id IN (?) ' +
+        'UNION ALL SELECT item_id, -quantity AS q FROM inventory_transfers WHERE item_id IN (?) ' +
+        'UNION ALL SELECT item_id, -quantity AS q FROM kitchen_receipts WHERE item_id IN (?) ' +
+        'UNION ALL SELECT item_id, quantity AS q FROM stock_reset_lines ' +
+        "WHERE place = 'CENTRAL' AND active = 1 AND item_id IN (?)" +
+        ') x GROUP BY item_id',
+      [ids, ids, ids, ids],
+    );
+    return new Set(rows.filter((r) => num(r.q) > 0).map((r) => r.item_id));
+  }
+
+  private async kitchenHas(ids: string[]): Promise<Set<string>> {
+    const rows = await this.dataSource
+      .getRepository(KitchenStock)
+      .findBy({ item_id: In(ids) });
+    return new Set(
+      rows.filter((r) => num(r.quantity) > 0).map((r) => r.item_id),
+    );
+  }
+
   // ── Refill requests ──────────────────────────────────────────────────────
 
   async listRefills(
@@ -222,6 +370,12 @@ export class StockLevelsService {
     if (!item) throw new NotFoundException(`Item ${dto.item_id} not found`);
     if (!item.is_active)
       throw new BadRequestException(`"${item.name}" is inactive.`);
+    const source: RefillSource =
+      dto.source ?? (item.kind === 'FINAL' ? 'KITCHEN' : 'CENTRAL');
+    if (source === 'CENTRAL' && item.kind === 'FINAL')
+      throw new BadRequestException(
+        `"${item.name}" is made in the Central Kitchen; ask the kitchen for it.`,
+      );
     const repo = this.dataSource.getRepository(RefillRequest);
     const open = await repo.findOneBy({
       branch_id: branchId,
@@ -238,7 +392,7 @@ export class StockLevelsService {
         item_id: item.id,
         quantity: dto.quantity,
         unit_name: item.unit?.name ?? '',
-        source: item.kind === 'FINAL' ? 'KITCHEN' : 'CENTRAL',
+        source,
         status: 'PENDING',
         note: dto.note?.trim() || null,
         requested_by: user.sub,
@@ -300,6 +454,7 @@ export class StockLevelsService {
             note,
           },
           user.sub,
+          { allowRaw: true },
         );
     } catch (e) {
       // Nothing was sent: reopen the request.
