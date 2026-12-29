@@ -36,6 +36,8 @@ import { StockResetController } from './stock-reset.controller';
 import { StockResetService } from './stock-reset.service';
 import { StockReportService } from './stock-report.service';
 import { InventoryExportService } from './inventory-export.service';
+import { InventoryImportController } from './inventory-import.controller';
+import { InventoryImportService } from './inventory-import.service';
 
 @Module({
   imports: [
@@ -68,6 +70,7 @@ import { InventoryExportService } from './inventory-export.service';
     KitchenController,
     StockLevelsController,
     StockResetController,
+    InventoryImportController,
   ],
   providers: [
     InventoryService,
@@ -78,6 +81,7 @@ import { InventoryExportService } from './inventory-export.service';
     StockLevelsService,
     StockResetService,
     RecipeExportService,
+    InventoryImportService,
   ],
   exports: [
     InventoryService,
