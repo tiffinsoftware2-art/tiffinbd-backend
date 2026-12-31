@@ -22,7 +22,7 @@ import {
 } from './entities/order-core-item.entity';
 import { PlatformMenuItemComponent } from './entities/platform-menu-item-component.entity';
 import { normName } from './menu-name.util';
-import { arrivedItemIds, isRecipeReady } from './recipe-ready.util';
+import { outletStock, shortItemIds } from './recipe-ready.util';
 
 const num = (v: unknown): number =>
   v === null || v === undefined ? 0 : Number(v);
@@ -136,19 +136,17 @@ export class OrderStockService {
         recipeBy.set(r.core_item_id, list);
       }
 
-      // Core items still waiting for an ingredient take nothing.
-      const arrived = await arrivedItemIds(m, [
-        ...new Set(recipe.map((r) => r.item_id)),
-      ]);
-      const waiting = new Set(
+      // Core items this outlet doesn't have the stock for are paused: they take
+      // nothing. Each is checked against the stock before this order.
+      const stock = await outletStock(
+        m,
+        [order.branchId],
+        [...new Set(recipe.map((r) => r.item_id))],
+      );
+      const have = stock.get(order.branchId) ?? new Map<string, number>();
+      const paused = new Set(
         [...recipeBy]
-          .filter(
-            ([, list]) =>
-              !isRecipeReady(
-                list.map((r) => r.item_id),
-                arrived,
-              ),
-          )
+          .filter(([, list]) => shortItemIds(list, have).length > 0)
           .map(([id]) => id),
       );
 
@@ -156,7 +154,7 @@ export class OrderStockService {
       const need = new Map<string, number>();
       for (const l of lines)
         for (const p of l.parts) {
-          if (waiting.has(p.coreItemId)) continue;
+          if (paused.has(p.coreItemId)) continue;
           for (const r of recipeBy.get(p.coreItemId) ?? [])
             need.set(
               r.item_id,
@@ -245,7 +243,7 @@ export class OrderStockService {
         for (const p of l.parts) {
           const used = milli(p.perOne * l.quantity) / 1000;
           const ingredients = recipeBy.get(p.coreItemId) ?? [];
-          const notReady = waiting.has(p.coreItemId);
+          const notReady = paused.has(p.coreItemId);
           const cost = notReady
             ? 0
             : ingredients.reduce(

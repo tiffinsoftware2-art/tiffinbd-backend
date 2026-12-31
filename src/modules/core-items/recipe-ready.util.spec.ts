@@ -1,13 +1,28 @@
-import { isRecipeReady } from './recipe-ready.util';
+import { shortItemIds } from './recipe-ready.util';
 
-describe('isRecipeReady', () => {
-  it('is ready when every ingredient has come in', () => {
-    expect(isRecipeReady(['a', 'b'], new Set(['a', 'b', 'c']))).toBe(true);
+describe('shortItemIds', () => {
+  const recipe = [
+    { item_id: 'rice', quantity: '0.300' },
+    { item_id: 'egg', quantity: 1 },
+  ];
+  it('is empty when there is enough for one', () => {
+    const have = new Map([
+      ['rice', 0.1 + 0.2],
+      ['egg', 1],
+    ]);
+    expect(shortItemIds(recipe, have)).toEqual([]);
   });
-  it('waits while one ingredient is missing', () => {
-    expect(isRecipeReady(['a', 'b'], new Set(['a']))).toBe(false);
+  it('lists an item that is not enough for one', () => {
+    const have = new Map([
+      ['rice', 0.299],
+      ['egg', 5],
+    ]);
+    expect(shortItemIds(recipe, have)).toEqual(['rice']);
   });
-  it('is not ready without ingredients', () => {
-    expect(isRecipeReady([], new Set(['a']))).toBe(false);
+  it('lists items with no stock or stock below zero', () => {
+    expect(shortItemIds(recipe, new Map([['egg', -2]]))).toEqual([
+      'rice',
+      'egg',
+    ]);
   });
 });

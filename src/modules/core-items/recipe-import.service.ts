@@ -339,7 +339,7 @@ export class RecipeImportService {
       g.lines.push({ item_id: it.id, quantity: q, row: r.n });
     }
 
-    // Not bought yet: allowed, the core item waits for them (said in the note).
+    // Not bought yet: allowed, the recipe is paused until they are in stock (said in the note).
     const arrived = await arrivedItemIds(this.ds.manager, [
       ...new Set(
         [...groups.values()].flatMap((g) => g.lines.map((l) => l.item_id)),
@@ -353,7 +353,9 @@ export class RecipeImportService {
         .filter((l) => !arrived.has(l.item_id))
         .map((l) => itemName.get(l.item_id) ?? '');
       return names.length
-        ? { note: `Waiting until bought: ${names.join(', ')}` }
+        ? {
+            note: `Paused until in stock (not bought yet): ${names.join(', ')}`,
+          }
         : {};
     };
 

@@ -22,8 +22,8 @@ export enum OrderCoreItemStatus {
   NO_CORE_ITEMS = 'NO_CORE_ITEMS',
   // The core item has no recipe.
   NO_RECIPE = 'NO_RECIPE',
-  // An ingredient of the core item hadn't been bought yet, so its recipe
-  // wasn't working and nothing was taken.
+  // The outlet didn't have every ingredient in stock, so the recipe was paused
+  // and nothing was taken.
   NOT_READY = 'NOT_READY',
 }
 

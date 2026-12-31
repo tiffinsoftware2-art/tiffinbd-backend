@@ -1,13 +1,53 @@
 import { EntityManager } from 'typeorm';
 
-// A recipe can be saved before its ingredients have been bought. Until every
-// one of them has come in, the core item is waiting: orders take no stock for
-// it. It starts working by itself once the last ingredient arrives (nothing is
-// stored, so it can't go out of step with the purchases).
+// A recipe works at an outlet only while that outlet has every ingredient in
+// stock: enough of each for at least one core item (the same rule as "Out" on
+// Branch Stock > Core items). Otherwise it is paused there: orders take no
+// stock for it. It works again by itself once the stock is back. Nothing is
+// stored, so it can't go out of step with the stock.
+
+export interface RecipeLine {
+  item_id: string;
+  // Needed for one core item.
+  quantity: number | string;
+}
+
+const milli = (v: unknown): number => Math.round(Number(v) * 1000);
+
+// Ingredients the outlet doesn't have enough of for even one core item.
+// `have`: the outlet's stock by item. Missing = none.
+export function shortItemIds(
+  recipe: RecipeLine[],
+  have: Map<string, number>,
+): string[] {
+  return recipe
+    .filter((r) => milli(have.get(r.item_id) ?? 0) < milli(r.quantity))
+    .map((r) => r.item_id);
+}
+
+// Outlet id → item id → stock, for the given items.
+export async function outletStock(
+  m: EntityManager,
+  branchIds: string[],
+  itemIds: string[],
+): Promise<Map<string, Map<string, number>>> {
+  const out = new Map<string, Map<string, number>>(
+    branchIds.map((b) => [b, new Map<string, number>()]),
+  );
+  if (branchIds.length === 0 || itemIds.length === 0) return out;
+  const rows: { branch_id: string; item_id: string; quantity: string }[] =
+    await m.query(
+      'SELECT branch_id, item_id, quantity FROM branch_stock WHERE branch_id IN (?) AND item_id IN (?)',
+      [branchIds, itemIds],
+    );
+  for (const r of rows)
+    out.get(r.branch_id)?.set(r.item_id, Number(r.quantity));
+  return out;
+}
 
 // Item ids (of `ids`) that have come in at least once: bought by central or by
-// an outlet, or made in the Central Kitchen. An item that later runs out still
-// counts, so sales keep being taken from stock (which may go below zero).
+// an outlet, or made in the Central Kitchen. Only for pointing out items that
+// were never bought; whether a recipe works depends on the outlet's stock.
 export async function arrivedItemIds(
   m: EntityManager,
   ids: string[],
@@ -20,12 +60,4 @@ export async function arrivedItemIds(
     [ids, ids, ids],
   );
   return new Set(rows.map((r) => r.id));
-}
-
-// True when the recipe has ingredients and all of them have come in.
-export function isRecipeReady(
-  ingredientIds: string[],
-  arrived: Set<string>,
-): boolean {
-  return ingredientIds.length > 0 && ingredientIds.every((i) => arrived.has(i));
 }

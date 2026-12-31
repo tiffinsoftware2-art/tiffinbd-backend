@@ -17,7 +17,8 @@ import { CoreItem } from './entities/core-item.entity';
 import { BranchCoreItem } from './entities/branch-core-item.entity';
 import { MenuItemComponent } from './entities/menu-item-component.entity';
 import { PlatformMenuItemComponent } from './entities/platform-menu-item-component.entity';
-import { arrivedItemIds, isRecipeReady } from './recipe-ready.util';
+import { Branch } from '../branches/entities/branch.entity';
+import { arrivedItemIds, outletStock, shortItemIds } from './recipe-ready.util';
 
 export interface CoreItemIngredientView {
   item_id: string;
@@ -25,8 +26,8 @@ export interface CoreItemIngredientView {
   unit: string;
   quantity: number;
   item_active: boolean;
-  // Bought (or made in the kitchen) at least once.
-  arrived: boolean;
+  // Outlets that don't have enough of it for even one.
+  short_at: string[];
 }
 
 export interface CoreItemView {
@@ -34,11 +35,20 @@ export interface CoreItemView {
   name: string;
   description: string | null;
   is_active: boolean;
-  // False while an ingredient hasn't come in yet: orders take no stock for it.
-  ready: boolean;
+  // Active outlets where the recipe is paused: an ingredient isn't in stock
+  // there, so orders take no stock for it until it is back.
+  paused_at: string[];
+  // How many active outlets there are.
+  outlet_count: number;
   ingredients: CoreItemIngredientView[];
   created_at: Date;
   updated_at: Date;
+}
+
+interface OutletStock {
+  name: string;
+  // Stock by item id.
+  have: Map<string, number>;
 }
 
 const num = (v: unknown): number =>
@@ -65,12 +75,12 @@ export class CoreItemsService {
       .orderBy('c.name', 'ASC')
       .addOrderBy('item.name', 'ASC')
       .getMany();
-    const arrived = await this.arrivedFor(rows);
-    return rows.map((c) => this.view(c, arrived));
+    const outlets = await this.outletsFor(rows);
+    return rows.map((c) => this.view(c, outlets));
   }
 
   // Inventory items that can go into a recipe: every active one, bought or not
-  // (a recipe waits for the ones not bought yet). Inactive items already in a
+  // (a recipe is paused until they are in stock). Inactive items already in a
   // recipe are also listed so existing recipes can still be shown and edited.
   async listIngredients(): Promise<
     {
@@ -105,7 +115,7 @@ export class CoreItemsService {
       alt_unit: i.alt_unit?.name ?? null,
       alt_per_base: i.alt_per_base === null ? null : Number(i.alt_per_base),
       is_active: i.is_active,
-      // false: a recipe using it waits until it has been bought.
+      // false: never bought yet.
       purchased: bought.has(i.id),
     }));
   }
@@ -181,10 +191,20 @@ export class CoreItemsService {
 
   // ── Helpers ──────────────────────────────────────────────────────────────
 
-  private arrivedFor(cores: CoreItem[]): Promise<Set<string>> {
-    return arrivedItemIds(this.dataSource.manager, [
-      ...new Set(cores.flatMap((c) => c.ingredients.map((i) => i.item_id))),
-    ]);
+  // Active outlets with their stock of these core items' ingredients.
+  private async outletsFor(cores: CoreItem[]): Promise<OutletStock[]> {
+    const branches = await this.dataSource
+      .getRepository(Branch)
+      .find({ where: { is_active: true }, order: { name: 'ASC' } });
+    const stock = await outletStock(
+      this.dataSource.manager,
+      branches.map((b) => b.id),
+      [...new Set(cores.flatMap((c) => c.ingredients.map((i) => i.item_id)))],
+    );
+    return branches.map((b) => ({
+      name: b.name,
+      have: stock.get(b.id) ?? new Map<string, number>(),
+    }));
   }
 
   private async checkIngredients(
@@ -250,7 +270,7 @@ export class CoreItemsService {
       .where('c.id = :id', { id })
       .orderBy('item.name', 'ASC')
       .getOneOrFail();
-    return this.view(c, await this.arrivedFor([c]));
+    return this.view(c, await this.outletsFor([c]));
   }
 
   private async assertNameFree(name: string): Promise<void> {
@@ -264,23 +284,27 @@ export class CoreItemsService {
       );
   }
 
-  private view(c: CoreItem, arrived: Set<string>): CoreItemView {
+  private view(c: CoreItem, outlets: OutletStock[]): CoreItemView {
+    const short = outlets.map((o) => ({
+      name: o.name,
+      items: new Set(shortItemIds(c.ingredients ?? [], o.have)),
+    }));
     return {
       id: c.id,
       name: c.name,
       description: c.description,
       is_active: c.is_active,
-      ready: isRecipeReady(
-        (c.ingredients ?? []).map((i) => i.item_id),
-        arrived,
-      ),
+      paused_at: short.filter((o) => o.items.size > 0).map((o) => o.name),
+      outlet_count: outlets.length,
       ingredients: (c.ingredients ?? []).map((i) => ({
         item_id: i.item_id,
         item_name: i.item?.name ?? '',
         unit: i.item?.unit?.name ?? '',
         quantity: num(i.quantity),
         item_active: i.item?.is_active ?? false,
-        arrived: arrived.has(i.item_id),
+        short_at: short
+          .filter((o) => o.items.has(i.item_id))
+          .map((o) => o.name),
       })),
       created_at: c.created_at,
       updated_at: c.updated_at,
