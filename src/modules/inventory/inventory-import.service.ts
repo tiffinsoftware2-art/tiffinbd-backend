@@ -97,7 +97,7 @@ const HELP = [
   'The "Current stock" sheet is for reading only: an import takes nothing from it.',
 ];
 
-const text = (v: ExcelJS.CellValue): string => {
+export const text = (v: ExcelJS.CellValue): string => {
   if (v === null || v === undefined) return '';
   if (typeof v === 'object') {
     if (v instanceof Date) return v.toISOString();
@@ -109,7 +109,7 @@ const text = (v: ExcelJS.CellValue): string => {
   }
   return String(v).trim();
 };
-const norm = (s: string) =>
+export const norm = (s: string) =>
   s
     .replace(/^\uFEFF/, '')
     .trim()
@@ -119,7 +119,7 @@ const numOrNull = (v: unknown) =>
   v === null || v === undefined ? null : Number(v);
 
 // An Excel error value, or a formula without a usable result.
-const unreadable = (v: ExcelJS.CellValue): boolean => {
+export const unreadable = (v: ExcelJS.CellValue): boolean => {
   if (!v || typeof v !== 'object' || v instanceof Date) return false;
   const o = v as unknown as Record<string, unknown>;
   if ('error' in o) return true;
@@ -133,7 +133,9 @@ const unreadable = (v: ExcelJS.CellValue): boolean => {
 
 // CSV cells are kept as the text in the file: the usual reader would turn the
 // code 0012 into the number 12.
-async function openSheet(file: ImportUpload): Promise<ExcelJS.Worksheet> {
+export async function openSheet(
+  file: ImportUpload,
+): Promise<ExcelJS.Worksheet> {
   if (!/\.csv$/i.test(file.originalname))
     return readWorkbook(file.buffer, file.originalname);
   const wb = new ExcelJS.Workbook();

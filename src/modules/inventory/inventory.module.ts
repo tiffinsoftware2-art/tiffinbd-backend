@@ -38,6 +38,7 @@ import { InventoryWipeController } from './inventory-wipe.controller';
 import { InventoryWipeService } from './inventory-wipe.service';
 import { PurchaseDeleteService } from './purchase-delete.service';
 import { PurchasePriceService } from './purchase-price.service';
+import { KitchenReceiveImportService } from './kitchen-receive-import.service';
 import { StockReportService } from './stock-report.service';
 import { InventoryExportService } from './inventory-export.service';
 import { InventoryImportController } from './inventory-import.controller';
@@ -90,6 +91,7 @@ import { InventoryImportService } from './inventory-import.service';
     PurchasePriceService,
     RecipeExportService,
     InventoryImportService,
+    KitchenReceiveImportService,
   ],
   exports: [
     InventoryService,

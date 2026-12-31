@@ -10,13 +10,18 @@ import {
   Post,
   Query,
   Res,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Permission } from '../../common/decorators/permission.decorator';
 import { PermissionLevel } from '../../common/permissions/permission-catalog';
+import { toDhakaDateStr } from '../../common/utils/dhaka-time';
 import { Audit } from '../audit/audit.decorator';
 import type { JwtPayload } from '../auth/auth.service';
+import { MAX_IMPORT_BYTES } from '../menu-import/menu-import.parser';
 import {
   CreateFinalProductDto,
   KitchenProduceDto,
@@ -25,9 +30,14 @@ import {
   KitchenSendDto,
   UpdateFinalProductDto,
 } from './dto/kitchen.dto';
+import type { ImportUpload } from './inventory-import.service';
+import { KitchenReceiveImportService } from './kitchen-receive-import.service';
 import { KitchenService } from './kitchen.service';
 import { RecipeExportService } from './recipe-export.service';
 import { StockResetService } from './stock-reset.service';
+
+type Upload = ImportUpload | undefined;
+const uploadOptions = { limits: { fileSize: MAX_IMPORT_BYTES } };
 
 // Central Kitchen (D). Access per job title on the Permissions page
 // ('kitchen' area).
@@ -37,6 +47,7 @@ export class KitchenController {
     private readonly kitchen: KitchenService,
     private readonly recipes: RecipeExportService,
     private readonly returns: StockResetService,
+    private readonly receiveImport: KitchenReceiveImportService,
   ) {}
 
   // Download of these recipes as Excel (default) or PDF.
@@ -54,7 +65,6 @@ export class KitchenController {
     );
     res.end(file.buffer);
   }
-
 
   @Get('stock')
   @Permission('kitchen', PermissionLevel.VIEW)
@@ -151,6 +161,46 @@ export class KitchenController {
   @Permission('kitchen', PermissionLevel.EDIT)
   removeReceipt(@Param('id', ParseUUIDPipe) id: string) {
     return this.kitchen.removeReceipt(id);
+  }
+
+  // The same from an Excel file: the template lists every raw material.
+  @Get('receive-import/export')
+  @Permission('kitchen', PermissionLevel.VIEW)
+  async receiveTemplate(@Res() res: Response) {
+    const buffer = await this.receiveImport.template();
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="receive_from_central_${toDhakaDateStr()}.xlsx"`,
+    );
+    res.end(buffer);
+  }
+
+  @Post('receive-import/preview')
+  @Permission('kitchen', PermissionLevel.EDIT)
+  @UseInterceptors(FileInterceptor('file', uploadOptions))
+  receivePreview(@UploadedFile() file: Upload) {
+    return this.receiveImport.run(file, false);
+  }
+
+  @Audit('KITCHEN_RECEIVE_IMPORT', 'kitchen_receipt')
+  @Post('receive-import/apply')
+  @Permission('kitchen', PermissionLevel.EDIT)
+  @UseInterceptors(FileInterceptor('file', uploadOptions))
+  receiveApply(
+    @UploadedFile() file: Upload,
+    @CurrentUser() user: JwtPayload,
+    @Body('version') version?: string,
+    @Body('date') date?: string,
+  ) {
+    return this.receiveImport.run(file, true, {
+      version,
+      date,
+      userId: user?.sub ?? null,
+    });
   }
 
   // ── Kitchen → central ──

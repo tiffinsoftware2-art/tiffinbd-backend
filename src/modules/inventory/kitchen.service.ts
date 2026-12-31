@@ -319,66 +319,82 @@ export class KitchenService {
   // ── Central → kitchen ────────────────────────────────────────────────────
 
   async receive(dto: KitchenReceiveDto, userId: string | null) {
-    await this.dataSource.transaction(async (m) => {
-      const item = await this.inventory.lockItem(m, dto.item_id);
-      if (item.kind !== 'RAW')
-        throw new BadRequestException(
-          `"${item.name}" is made in the kitchen; only raw materials come from central.`,
-        );
-      if (!item.is_active)
-        throw new BadRequestException(`"${item.name}" is inactive.`);
-      const { purchased, sent } = await this.inventory.stockParts(m, item.id);
-      const available = purchased - sent;
-      if (milli(dto.quantity) > milli(available))
-        throw new BadRequestException(
-          `Only ${qtyText(Math.max(available, 0))} ${item.unit.name} of "${item.name}" is left in central stock; ` +
-            `you tried to send ${qtyText(dto.quantity)} ${item.unit.name}.`,
-        );
-      const when = dto.received_at ? new Date(dto.received_at) : new Date();
-      const note = dto.note?.trim() || null;
-      const repo = m.getRepository(KitchenReceipt);
-      // FIFO: what leaves central is costed at the oldest central stock.
-      const cq = await centralQueue(m, item.id);
-      const value = fifoCost(cq.layers, cq.consumed, dto.quantity, cq.fallback);
-      // Same item on the same (Dhaka) day adds to that day's receipt - only
-      // at the same price (a different price is a different layer).
-      const existing = await repo
-        .createQueryBuilder('r')
-        .setLock('pessimistic_write')
-        .where('r.item_id = :itemId', { itemId: item.id })
-        .andWhere(`DATE(${dhakaShiftExpr('r.received_at')}) = :day`, {
-          day: toDhakaDateStr(when),
-        })
-        .andWhere(
-          'r.total_value IS NOT NULL AND ABS(r.total_value / r.quantity - :pu) < 0.005',
-          { pu: value / dto.quantity },
-        )
-        .andWhere(noResetSince('r'))
-        .getOne();
-      if (existing) {
-        existing.quantity = milli(num(existing.quantity) + dto.quantity) / 1000;
-        existing.total_value = money(num(existing.total_value) + value);
-        if (note && note !== existing.note)
-          existing.note = (
-            existing.note ? `${existing.note}; ${note}` : note
-          ).slice(0, 500);
-        await repo.save(existing);
-      } else {
-        await repo.save(
-          repo.create({
-            item_id: item.id,
-            quantity: dto.quantity,
-            unit_name: item.unit.name,
-            total_value: value,
-            note,
-            received_at: when,
-            created_by: userId,
-          }),
-        );
-      }
-      await this.changeKitchen(m, item, dto.quantity);
+    return this.receiveMany([dto], userId);
+  }
+
+  // Everything or nothing. Reads are up to date after each item's lock
+  // (READ COMMITTED), and items are locked in one order so two imports can't
+  // block each other.
+  async receiveMany(list: KitchenReceiveDto[], userId: string | null) {
+    const sorted = [...list].sort((a, b) => (a.item_id < b.item_id ? -1 : 1));
+    await this.dataSource.transaction('READ COMMITTED', async (m) => {
+      for (const dto of sorted) await this.receiveOne(m, dto, userId);
     });
     return { ok: true };
+  }
+
+  private async receiveOne(
+    m: EntityManager,
+    dto: KitchenReceiveDto,
+    userId: string | null,
+  ): Promise<void> {
+    const item = await this.inventory.lockItem(m, dto.item_id);
+    if (item.kind !== 'RAW')
+      throw new BadRequestException(
+        `"${item.name}" is made in the kitchen; only raw materials come from central.`,
+      );
+    if (!item.is_active)
+      throw new BadRequestException(`"${item.name}" is inactive.`);
+    const { purchased, sent } = await this.inventory.stockParts(m, item.id);
+    const available = purchased - sent;
+    if (milli(dto.quantity) > milli(available))
+      throw new BadRequestException(
+        `Only ${qtyText(Math.max(available, 0))} ${item.unit.name} of "${item.name}" is left in central stock; ` +
+          `you tried to send ${qtyText(dto.quantity)} ${item.unit.name}.`,
+      );
+    const when = dto.received_at ? new Date(dto.received_at) : new Date();
+    const note = dto.note?.trim() || null;
+    const repo = m.getRepository(KitchenReceipt);
+    // FIFO: what leaves central is costed at the oldest central stock.
+    const cq = await centralQueue(m, item.id);
+    const value = fifoCost(cq.layers, cq.consumed, dto.quantity, cq.fallback);
+    // Same item on the same (Dhaka) day adds to that day's receipt - only
+    // at the same price (a different price is a different layer).
+    const existing = await repo
+      .createQueryBuilder('r')
+      .setLock('pessimistic_write')
+      .where('r.item_id = :itemId', { itemId: item.id })
+      .andWhere(`DATE(${dhakaShiftExpr('r.received_at')}) = :day`, {
+        day: toDhakaDateStr(when),
+      })
+      .andWhere(
+        'r.total_value IS NOT NULL AND ABS(r.total_value / r.quantity - :pu) < 0.005',
+        { pu: value / dto.quantity },
+      )
+      .andWhere(noResetSince('r'))
+      .getOne();
+    if (existing) {
+      existing.quantity = milli(num(existing.quantity) + dto.quantity) / 1000;
+      existing.total_value = money(num(existing.total_value) + value);
+      if (note && note !== existing.note)
+        existing.note = (
+          existing.note ? `${existing.note}; ${note}` : note
+        ).slice(0, 500);
+      await repo.save(existing);
+    } else {
+      await repo.save(
+        repo.create({
+          item_id: item.id,
+          quantity: dto.quantity,
+          unit_name: item.unit.name,
+          total_value: value,
+          note,
+          received_at: when,
+          created_by: userId,
+        }),
+      );
+    }
+    await this.changeKitchen(m, item, dto.quantity);
   }
 
   async removeReceipt(id: string) {
@@ -675,7 +691,12 @@ export class KitchenService {
       const note = dto.note?.trim() || null;
       const repo = m.getRepository(KitchenTransfer);
       for (const l of dto.lines) {
-        const lineValue = fifoCost(kq.layers, usedSoFar, l.quantity, kq.fallback);
+        const lineValue = fifoCost(
+          kq.layers,
+          usedSoFar,
+          l.quantity,
+          kq.fallback,
+        );
         usedSoFar += l.quantity;
         // Same item to the same outlet on the same (Dhaka) day adds up - only
         // at the same price (a different price is a different layer).
