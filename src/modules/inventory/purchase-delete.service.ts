@@ -395,6 +395,17 @@ export class PurchaseDeleteService {
     };
 
     const places = new Map<string, TracePlace>();
+    // Stock taken back is one line for all outlets together: at central, or in
+    // the kitchen for final products. The kitchen's own returns are one line
+    // at central too.
+    const returnLine = new Map(
+      lines
+        .filter((l) => l.place !== 'OUTLET' && num(l.quantity) > 0)
+        .map((l) => [
+          l.reset_id,
+          { id: l.id, place: l.place === 'KITCHEN' ? KITCHEN : CENTRAL },
+        ]),
+    );
     const cIns = centralIn.map((r) => layer(r.id, r.quantity, r.value));
     const cOuts = centralOut.map((r): TraceOut => {
       const base = { key: r.id, qty: milli(r.quantity) };
@@ -418,7 +429,16 @@ export class PurchaseDeleteService {
       ins: kitchenIn.map((r) => layer(r.id, r.quantity, r.value)),
       outs: kitchenOut.map((r): TraceOut => {
         const base = { key: r.id, qty: milli(r.quantity) };
-        if (r.kind === 'reset') return { ...base, kind: 'reset' };
+        if (r.kind === 'reset') {
+          const line = lines.find((l) => l.id === r.id);
+          const to = returnLine.get(line?.reset_id ?? '');
+          if (!to) return { ...base, kind: 'reset' };
+          return {
+            ...base,
+            kind: 'moved',
+            to: { place: to.place, key: to.id, offset: 0 },
+          };
+        }
         if (r.kind === 'input') return { ...base, kind: 'used' };
         return {
           ...base,
@@ -429,16 +449,6 @@ export class PurchaseDeleteService {
       onHand: milli(kitchen?.quantity),
     });
 
-    // Stock taken back is one line for all outlets together: at central, or in
-    // the kitchen for final products.
-    const returnLine = new Map(
-      lines
-        .filter((l) => l.place !== 'OUTLET' && num(l.quantity) > 0)
-        .map((l) => [
-          l.reset_id,
-          { id: l.id, place: l.place === 'KITCHEN' ? KITCHEN : CENTRAL },
-        ]),
-    );
     const returned = new Map<string, number>();
     const spent = new Map<string, number>();
     const have = new Map(outlets.map((o) => [o.branch_id, milli(o.quantity)]));

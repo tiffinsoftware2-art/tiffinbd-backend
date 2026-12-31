@@ -5,8 +5,9 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource, EntityManager } from 'typeorm';
+import { DataSource, EntityManager, In } from 'typeorm';
 import { Branch } from '../branches/entities/branch.entity';
+import { KitchenReturnDto } from './dto/kitchen.dto';
 import { ApplyStockResetDto, StockResetPlanDto } from './dto/stock-reset.dto';
 import {
   BranchStockMovement,
@@ -19,7 +20,7 @@ import {
   StockResetAction,
   StockResetLine,
 } from './entities/stock-reset.entities';
-import { branchTakeCost, fifoWorth } from './fifo.util';
+import { branchTakeCost, fifoWorth, kitchenTakeCost } from './fifo.util';
 import { unitCosts } from './unit-cost.util';
 
 const num = (v: unknown): number =>
@@ -252,6 +253,97 @@ export class StockResetService {
     });
   }
 
+  // Raw materials the kitchen doesn't need go back to central, at what they
+  // cost. Saved as a return, one per item so each can be undone by itself.
+  async returnFromKitchen(
+    dto: KitchenReturnDto,
+    userId: string | null,
+  ): Promise<{ returned: number }> {
+    const ids = dto.lines.map((l) => l.item_id).sort();
+    if (new Set(ids).size !== ids.length)
+      throw new BadRequestException('The same item is listed twice.');
+    return this.exclusive(async (m) => {
+      const stock = await this.lockStock(m, ids);
+      const items = new Map(
+        (
+          await m
+            .getRepository(InventoryItem)
+            .find({ where: { id: In(ids) }, relations: { unit: true } })
+        ).map((i) => [i.id, i]),
+      );
+      const now = new Date();
+      for (const { item_id, quantity } of dto.lines) {
+        const item = items.get(item_id);
+        if (!item)
+          throw new NotFoundException('One of these items no longer exists.');
+        if (item.kind !== 'RAW')
+          throw new BadRequestException(
+            `"${item.name}" is made in the kitchen, so it can't go back to central.`,
+          );
+        const have = stock.kitchen.get(item_id) ?? 0;
+        if (r3(quantity) > r3(have))
+          throw new BadRequestException(
+            `The kitchen has only ${qtyText(Math.max(have, 0))} ${item.unit.name} of "${item.name}"; ` +
+              `you tried to send back ${qtyText(quantity)}.`,
+          );
+        const value = money(await kitchenTakeCost(m, item_id, 'RAW', quantity));
+        const reset = await m.getRepository(StockReset).save(
+          m.getRepository(StockReset).create({
+            action: StockResetAction.RETURN,
+            note: dto.note?.trim() || null,
+            created_by: userId,
+            created_at: now,
+          }),
+        );
+        const lines = m.getRepository(StockResetLine);
+        const base = {
+          reset_id: reset.id,
+          item_id,
+          branch_id: null,
+          unit_name: item.unit.name,
+          value,
+        };
+        await lines.save([
+          lines.create({
+            ...base,
+            place: StockPlace.KITCHEN,
+            before_quantity: have,
+            quantity: -quantity,
+          }),
+          lines.create({
+            ...base,
+            place: StockPlace.CENTRAL,
+            before_quantity: stock.central.get(item_id) ?? 0,
+            quantity,
+          }),
+        ]);
+        await this.changeStored(
+          m,
+          StockPlace.KITCHEN,
+          null,
+          item_id,
+          -quantity,
+        );
+      }
+      return { returned: dto.lines.length };
+    });
+  }
+
+  // Undo for the kitchen's own returns only: every other reset is the Super
+  // Admin's.
+  async undoKitchenReturn(id: string, userId: string | null) {
+    const lines = await this.dataSource
+      .getRepository(StockResetLine)
+      .find({ where: { reset_id: id }, relations: { reset: true } });
+    if (
+      !lines.some((l) => l.place === StockPlace.KITCHEN) ||
+      !lines.some((l) => l.place === StockPlace.CENTRAL) ||
+      lines[0].reset.action !== StockResetAction.RETURN
+    )
+      throw new NotFoundException('This return no longer exists.');
+    return this.undo(id, userId);
+  }
+
   async undo(id: string, userId: string | null): Promise<{ undone: true }> {
     // Only to know which items to lock: the lines are read again after that,
     // because deleting a purchase can change them.
@@ -288,7 +380,7 @@ export class StockResetService {
           if (r3(have - num(l.quantity)) < 0)
             throw new BadRequestException(
               `Can't undo: ${PLACE_NAME[l.place]} has only ${qtyText(have)} ${l.unit_name} of "${l.item.name}" left, ` +
-                `and ${qtyText(num(l.quantity))} ${l.unit_name} would have to go back to the outlets. ` +
+                `and ${qtyText(num(l.quantity))} ${l.unit_name} would have to go back to ${lines.some((x) => x.place === StockPlace.OUTLET) ? 'the outlets' : 'the kitchen'}. ` +
                 `If it was reset to zero after this return, undo that reset first.`,
             );
         }

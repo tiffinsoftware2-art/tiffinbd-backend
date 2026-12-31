@@ -157,7 +157,7 @@ export const PERMISSION_AREAS: PermissionArea[] = [
     key: 'kitchen',
     label: 'Central Kitchen',
     description:
-      'Central Kitchen (D): opening the page, the stock and history, and raw materials received from central. The rows below control the rest.',
+      'Central Kitchen (D): opening the page, the stock and history, and raw materials received from central or sent back to it. The rows below control the rest.',
     levels: ALL3,
     branchRoleMax: OFF,
     defaults: d(EDIT, VIEW, VIEW, OFF, OFF),

@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource, EntityManager, In } from 'typeorm';
+import { DataSource, EntityManager, In, LessThan } from 'typeorm';
 import { dhakaShiftExpr, toDhakaDateStr } from '../../common/utils/dhaka-time';
 import { Branch } from '../branches/entities/branch.entity';
 import { BranchStockService } from './branch-stock.service';
@@ -31,7 +31,11 @@ import { BranchStock } from './entities/branch-stock.entity';
 import { BranchStockMovement } from './entities/branch-stock-movement.entity';
 import { BranchTransfer } from './entities/branch-transfer.entity';
 import { RefillRequest } from './entities/stock-levels.entities';
-import { StockResetLine } from './entities/stock-reset.entities';
+import {
+  StockPlace,
+  StockResetAction,
+  StockResetLine,
+} from './entities/stock-reset.entities';
 import { InventoryService } from './inventory.service';
 import { unitCosts } from './unit-cost.util';
 import {
@@ -53,7 +57,8 @@ const cleanName = (v: string): string => v.trim().replace(/\s+/g, ' ');
 
 export interface KitchenHistoryRow {
   id: string;
-  kind: 'RECEIVED' | 'MADE' | 'SENT';
+  // RETURNED: raw materials sent back to central.
+  kind: 'RECEIVED' | 'MADE' | 'SENT' | 'RETURNED';
   at: Date;
   item_id: string;
   item_name: string;
@@ -619,7 +624,7 @@ export class KitchenService {
 
   async history(opts: { limit?: number }): Promise<KitchenHistoryRow[]> {
     const limit = Math.min(Math.max(opts.limit ?? 300, 1), 1000);
-    const [receipts, productions, transfers] = await Promise.all([
+    const [receipts, productions, transfers, returns] = await Promise.all([
       this.dataSource.getRepository(KitchenReceipt).find({
         relations: { item: true },
         order: { received_at: 'DESC' },
@@ -633,6 +638,17 @@ export class KitchenService {
       this.dataSource.getRepository(KitchenTransfer).find({
         relations: { item: true, branch: true },
         order: { transferred_at: 'DESC' },
+        take: limit,
+      }),
+      this.dataSource.getRepository(StockResetLine).find({
+        where: {
+          place: StockPlace.KITCHEN,
+          active: true,
+          quantity: LessThan(0),
+          reset: { action: StockResetAction.RETURN },
+        },
+        relations: { item: true, reset: true },
+        order: { created_at: 'DESC' },
         take: limit,
       }),
     ]);
@@ -682,6 +698,20 @@ export class KitchenService {
         cost: null,
         inputs: [],
         note: t.note,
+      })),
+      ...returns.map((l) => ({
+        id: l.reset_id,
+        kind: 'RETURNED' as const,
+        at: l.reset.created_at,
+        item_id: l.item_id,
+        item_name: l.item?.name ?? '',
+        unit: l.unit_name,
+        quantity: -num(l.quantity),
+        branch_name: null,
+        batches: null,
+        cost: null,
+        inputs: [],
+        note: l.reset.note,
       })),
     ];
     return rows

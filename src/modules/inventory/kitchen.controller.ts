@@ -20,11 +20,13 @@ import {
   CreateFinalProductDto,
   KitchenProduceDto,
   KitchenReceiveDto,
+  KitchenReturnDto,
   KitchenSendDto,
   UpdateFinalProductDto,
 } from './dto/kitchen.dto';
 import { KitchenService } from './kitchen.service';
 import { RecipeExportService } from './recipe-export.service';
+import { StockResetService } from './stock-reset.service';
 
 // Central Kitchen (D). Access per job title on the Permissions page
 // ('kitchen' area).
@@ -33,6 +35,7 @@ export class KitchenController {
   constructor(
     private readonly kitchen: KitchenService,
     private readonly recipes: RecipeExportService,
+    private readonly returns: StockResetService,
   ) {}
 
   // Download of these recipes as Excel (default) or PDF.
@@ -129,6 +132,27 @@ export class KitchenController {
   @Permission('kitchen', PermissionLevel.EDIT)
   removeReceipt(@Param('id', ParseUUIDPipe) id: string) {
     return this.kitchen.removeReceipt(id);
+  }
+
+  // ── Kitchen → central ──
+  @Audit('KITCHEN_RETURN', 'stock_reset')
+  @Post('returns')
+  @Permission('kitchen', PermissionLevel.EDIT)
+  returnToCentral(
+    @Body() dto: KitchenReturnDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.returns.returnFromKitchen(dto, user?.sub ?? null);
+  }
+
+  @Audit('KITCHEN_RETURN_UNDO', 'stock_reset')
+  @Delete('returns/:id')
+  @Permission('kitchen', PermissionLevel.EDIT)
+  undoReturn(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.returns.undoKitchenReturn(id, user?.sub ?? null);
   }
 
   // ── Make ──

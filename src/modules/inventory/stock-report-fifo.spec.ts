@@ -142,4 +142,29 @@ describe('valueStock with Stock Resets', () => {
     }).get('b:i')!;
     expect(v.close).toBe(0);
   });
+
+  it('takes what the kitchen sent back out of what it received', () => {
+    const back = (place: StockPlace, quantity: number) => ({
+      ...line(3, StockResetAction.RETURN, quantity, 20),
+      place,
+    });
+    const out = report({
+      purchases: [purchase(1, 10, 50)],
+      receipts: [
+        {
+          id: 'r',
+          item_id: 'i',
+          quantity: 8,
+          total_value: 40,
+          received_at: day(2),
+          created_at: day(2),
+        } as KitchenReceipt,
+      ],
+      resets: [back(StockPlace.KITCHEN, -4), back(StockPlace.CENTRAL, 4)],
+    });
+    const main = out.get('main:i')!;
+    const kitchen = out.get('kitchen:i')!;
+    expect([main.flow.sent, main.close]).toEqual([20, 30]);
+    expect([kitchen.flow.received, kitchen.close]).toEqual([20, 20]);
+  });
 });

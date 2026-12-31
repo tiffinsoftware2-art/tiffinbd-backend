@@ -164,7 +164,8 @@ export interface ReportData {
 const t = (d: Date | string): number => new Date(d).getTime();
 
 // A Stock Reset at central or in the kitchen. Set to zero is a correction;
-// taken back from outlets undoes part of what was sent.
+// taken back undoes part of what was sent, and at the kitchen that gave it
+// back, part of what was received.
 function resetEvent(l: StockResetLine): Ev {
   const q = num(l.quantity);
   const base = {
@@ -172,6 +173,8 @@ function resetEvent(l: StockResetLine): Ev {
     created: t(l.created_at),
     qty: Math.abs(q),
   };
+  if (l.reset.action === StockResetAction.RETURN && q < 0)
+    return { ...base, field: 'received', dir: 'out', signed: true };
   if (l.reset.action === StockResetAction.RETURN)
     return {
       ...base,
@@ -287,8 +290,7 @@ export function valueStock(
       onCost: (c) => kTransferCost.set(k.id, c),
     });
   for (const l of d.resets)
-    if (l.place === StockPlace.KITCHEN)
-      ev(kitchenEv, l.item_id, resetEvent(l));
+    if (l.place === StockPlace.KITCHEN) ev(kitchenEv, l.item_id, resetEvent(l));
   // Raw items first, so the cost of each production is known for final items.
   const rawIds = [...kitchenEv.keys()].filter(
     (id) => d.itemKind.get(id) !== 'FINAL',

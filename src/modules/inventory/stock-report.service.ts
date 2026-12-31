@@ -290,8 +290,8 @@ export class StockReportService {
       if (inRange(at)) flow(kitchen.period, t.item_id).sent += num(t.quantity);
       else if (after(at)) bump(kitchen.later, t.item_id, -num(t.quantity));
     }
-    // Stock Resets: set to zero is a correction; taken back from outlets
-    // makes "sent" smaller.
+    // Stock Resets: set to zero is a correction; taken back makes "sent"
+    // smaller, and "received" at the kitchen that gave it back.
     for (const l of resets) {
       const at = new Date(l.reset.created_at);
       const p = l.place === StockPlace.CENTRAL ? main : kitchen;
@@ -299,7 +299,9 @@ export class StockReportService {
       if (after(at)) bump(p.later, l.item_id, q);
       else if (inRange(at)) {
         const f = flow(p.period, l.item_id);
-        if (l.reset.action === StockResetAction.RETURN) f.sent -= q;
+        if (l.reset.action === StockResetAction.RETURN)
+          if (q < 0) f.received += q;
+          else f.sent -= q;
         else f.corrections += q;
       }
     }

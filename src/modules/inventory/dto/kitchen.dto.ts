@@ -99,6 +99,30 @@ export class KitchenReceiveDto {
   received_at?: string;
 }
 
+// Kitchen → central: raw materials that aren't needed there.
+export class KitchenReturnLineDto {
+  @IsUUID()
+  item_id: string;
+
+  @IsNumber({ maxDecimalPlaces: 3 })
+  @Min(0.001)
+  quantity: number;
+}
+
+export class KitchenReturnDto {
+  @IsArray()
+  @ArrayMinSize(1, { message: 'Choose at least one item to send back.' })
+  @ArrayMaxSize(500)
+  @ValidateNested({ each: true })
+  @Type(() => KitchenReturnLineDto)
+  lines: KitchenReturnLineDto[];
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
+}
+
 // Make `batches` of a final product.
 export class KitchenProduceDto {
   @IsUUID()
