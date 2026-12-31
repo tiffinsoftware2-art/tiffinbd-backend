@@ -17,6 +17,7 @@ import { CoreItem } from './entities/core-item.entity';
 import { BranchCoreItem } from './entities/branch-core-item.entity';
 import { MenuItemComponent } from './entities/menu-item-component.entity';
 import { PlatformMenuItemComponent } from './entities/platform-menu-item-component.entity';
+import { arrivedItemIds, isRecipeReady } from './recipe-ready.util';
 
 export interface CoreItemIngredientView {
   item_id: string;
@@ -24,6 +25,8 @@ export interface CoreItemIngredientView {
   unit: string;
   quantity: number;
   item_active: boolean;
+  // Bought (or made in the kitchen) at least once.
+  arrived: boolean;
 }
 
 export interface CoreItemView {
@@ -31,6 +34,8 @@ export interface CoreItemView {
   name: string;
   description: string | null;
   is_active: boolean;
+  // False while an ingredient hasn't come in yet: orders take no stock for it.
+  ready: boolean;
   ingredients: CoreItemIngredientView[];
   created_at: Date;
   updated_at: Date;
@@ -60,11 +65,12 @@ export class CoreItemsService {
       .orderBy('c.name', 'ASC')
       .addOrderBy('item.name', 'ASC')
       .getMany();
-    return rows.map((c) => this.view(c));
+    const arrived = await this.arrivedFor(rows);
+    return rows.map((c) => this.view(c, arrived));
   }
 
-  // Inventory items that can go into a recipe: only items that have been
-  // bought at least once (by central or by a branch). Items already in a
+  // Inventory items that can go into a recipe: every active one, bought or not
+  // (a recipe waits for the ones not bought yet). Inactive items already in a
   // recipe are also listed so existing recipes can still be shown and edited.
   async listIngredients(): Promise<
     {
@@ -83,14 +89,11 @@ export class CoreItemsService {
       .leftJoinAndSelect('i.unit', 'u')
       .leftJoinAndSelect('i.alt_unit', 'au')
       .where(
-        '(EXISTS (SELECT 1 FROM inventory_purchases p WHERE p.item_id = i.id)' +
-          " OR EXISTS (SELECT 1 FROM branch_stock_movements mv WHERE mv.item_id = i.id AND mv.type = 'PURCHASE')" +
-          ' OR EXISTS (SELECT 1 FROM kitchen_productions kp WHERE kp.item_id = i.id)' +
-          ' OR EXISTS (SELECT 1 FROM core_item_ingredients ci WHERE ci.item_id = i.id))',
+        '(i.is_active = 1 OR EXISTS (SELECT 1 FROM core_item_ingredients ci WHERE ci.item_id = i.id))',
       )
       .orderBy('i.name', 'ASC')
       .getMany();
-    const bought = await this.purchasedIds(
+    const bought = await arrivedItemIds(
       this.dataSource.manager,
       rows.map((i) => i.id),
     );
@@ -102,7 +105,7 @@ export class CoreItemsService {
       alt_unit: i.alt_unit?.name ?? null,
       alt_per_base: i.alt_per_base === null ? null : Number(i.alt_per_base),
       is_active: i.is_active,
-      // false only for an item kept because a recipe already uses it.
+      // false: a recipe using it waits until it has been bought.
       purchased: bought.has(i.id),
     }));
   }
@@ -178,20 +181,10 @@ export class CoreItemsService {
 
   // ── Helpers ──────────────────────────────────────────────────────────────
 
-  // Item ids (of `ids`) that have been bought at least once, by central or by
-  // a branch.
-  private async purchasedIds(
-    m: EntityManager,
-    ids: string[],
-  ): Promise<Set<string>> {
-    if (ids.length === 0) return new Set();
-    const rows: { id: string }[] = await m.query(
-      'SELECT DISTINCT item_id AS id FROM inventory_purchases WHERE item_id IN (?) ' +
-        "UNION SELECT DISTINCT item_id AS id FROM branch_stock_movements WHERE type = 'PURCHASE' AND item_id IN (?) " +
-        'UNION SELECT DISTINCT item_id AS id FROM kitchen_productions WHERE item_id IN (?)',
-      [ids, ids, ids],
-    );
-    return new Set(rows.map((r) => r.id));
+  private arrivedFor(cores: CoreItem[]): Promise<Set<string>> {
+    return arrivedItemIds(this.dataSource.manager, [
+      ...new Set(cores.flatMap((c) => c.ingredients.map((i) => i.item_id))),
+    ]);
   }
 
   private async checkIngredients(
@@ -218,7 +211,6 @@ export class CoreItemsService {
         .findBy({ core_item_id: coreItemId });
       current = new Set(existing.map((e) => e.item_id));
     }
-    const bought = await this.purchasedIds(m, ids);
     for (const itemId of ids) {
       const it = byId.get(itemId);
       if (!it)
@@ -228,10 +220,6 @@ export class CoreItemsService {
       if (!it.is_active)
         throw new BadRequestException(
           `"${it.name}" is inactive and can't be added to a recipe.`,
-        );
-      if (!bought.has(itemId))
-        throw new BadRequestException(
-          `"${it.name}" hasn't been purchased yet, so it can't be used in a recipe. Record a purchase first.`,
         );
     }
   }
@@ -262,7 +250,7 @@ export class CoreItemsService {
       .where('c.id = :id', { id })
       .orderBy('item.name', 'ASC')
       .getOneOrFail();
-    return this.view(c);
+    return this.view(c, await this.arrivedFor([c]));
   }
 
   private async assertNameFree(name: string): Promise<void> {
@@ -276,18 +264,23 @@ export class CoreItemsService {
       );
   }
 
-  private view(c: CoreItem): CoreItemView {
+  private view(c: CoreItem, arrived: Set<string>): CoreItemView {
     return {
       id: c.id,
       name: c.name,
       description: c.description,
       is_active: c.is_active,
+      ready: isRecipeReady(
+        (c.ingredients ?? []).map((i) => i.item_id),
+        arrived,
+      ),
       ingredients: (c.ingredients ?? []).map((i) => ({
         item_id: i.item_id,
         item_name: i.item?.name ?? '',
         unit: i.item?.unit?.name ?? '',
         quantity: num(i.quantity),
         item_active: i.item?.is_active ?? false,
+        arrived: arrived.has(i.item_id),
       })),
       created_at: c.created_at,
       updated_at: c.updated_at,

@@ -10,6 +10,7 @@ import {
 } from '../menu-import/menu-import.parser';
 import { CoreItemsService } from './core-items.service';
 import { MenuComponentsService } from './menu-components.service';
+import { arrivedItemIds } from './recipe-ready.util';
 
 // Imports recipes from the same Excel layout the recipe export makes (see
 // RecipeExportService). A preview changes nothing; apply saves only when every
@@ -265,12 +266,6 @@ export class RecipeImportService {
   private async planCoreItems(s: Sheet): Promise<Plan> {
     const errors: ImportResult['errors'] = [];
     const idx = await this.items();
-    const boughtRows: { id: string }[] = await this.ds.query(
-      `SELECT DISTINCT item_id AS id FROM inventory_purchases
-       UNION SELECT DISTINCT item_id FROM branch_stock_movements WHERE type = 'PURCHASE'
-       UNION SELECT DISTINCT item_id FROM kitchen_productions`,
-    );
-    const bought = new Set(boughtRows.map((r) => r.id));
     const cores: {
       id: string;
       name: string;
@@ -344,6 +339,24 @@ export class RecipeImportService {
       g.lines.push({ item_id: it.id, quantity: q, row: r.n });
     }
 
+    // Not bought yet: allowed, the core item waits for them (said in the note).
+    const arrived = await arrivedItemIds(this.ds.manager, [
+      ...new Set(
+        [...groups.values()].flatMap((g) => g.lines.map((l) => l.item_id)),
+      ),
+    ]);
+    const itemName = new Map(
+      [...idx.byCode.values()].map((i) => [i.id, i.name]),
+    );
+    const waitNote = (lines: Line[]) => {
+      const names = lines
+        .filter((l) => !arrived.has(l.item_id))
+        .map((l) => itemName.get(l.item_id) ?? '');
+      return names.length
+        ? { note: `Waiting until bought: ${names.join(', ')}` }
+        : {};
+    };
+
     const out: ImportGroup[] = [];
     const steps: (() => Promise<unknown>)[] = [];
     for (const g of groups.values()) {
@@ -372,11 +385,6 @@ export class RecipeImportService {
             row: l.row,
             message: `"${it.name}" is inactive and can't be added to a recipe.`,
           });
-        else if (!bought.has(it.id))
-          errors.push({
-            row: l.row,
-            message: `"${it.name}" hasn't been purchased yet, so it can't be used in a recipe.`,
-          });
       }
       const lines = g.lines.map(({ item_id, quantity }) => ({
         item_id,
@@ -387,7 +395,12 @@ export class RecipeImportService {
         continue;
       }
       if (!existing) {
-        out.push({ name: g.name, action: 'create', lines: lines.length });
+        out.push({
+          name: g.name,
+          action: 'create',
+          lines: lines.length,
+          ...waitNote(lines),
+        });
         steps.push(() =>
           this.coreItems.create({
             name: g.name,
@@ -411,7 +424,12 @@ export class RecipeImportService {
         });
         continue;
       }
-      out.push({ name: existing.name, action: 'update', lines: lines.length });
+      out.push({
+        name: existing.name,
+        action: 'update',
+        lines: lines.length,
+        ...waitNote(lines),
+      });
       steps.push(() =>
         this.coreItems.update(existing.id, {
           ingredients: lines,

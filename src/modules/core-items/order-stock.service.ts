@@ -22,6 +22,7 @@ import {
 } from './entities/order-core-item.entity';
 import { PlatformMenuItemComponent } from './entities/platform-menu-item-component.entity';
 import { normName } from './menu-name.util';
+import { arrivedItemIds, isRecipeReady } from './recipe-ready.util';
 
 const num = (v: unknown): number =>
   v === null || v === undefined ? 0 : Number(v);
@@ -135,16 +136,34 @@ export class OrderStockService {
         recipeBy.set(r.core_item_id, list);
       }
 
+      // Core items still waiting for an ingredient take nothing.
+      const arrived = await arrivedItemIds(m, [
+        ...new Set(recipe.map((r) => r.item_id)),
+      ]);
+      const waiting = new Set(
+        [...recipeBy]
+          .filter(
+            ([, list]) =>
+              !isRecipeReady(
+                list.map((r) => r.item_id),
+                arrived,
+              ),
+          )
+          .map(([id]) => id),
+      );
+
       // Total of each ingredient the order needs.
       const need = new Map<string, number>();
       for (const l of lines)
-        for (const p of l.parts)
+        for (const p of l.parts) {
+          if (waiting.has(p.coreItemId)) continue;
           for (const r of recipeBy.get(p.coreItemId) ?? [])
             need.set(
               r.item_id,
               (need.get(r.item_id) ?? 0) +
                 num(r.quantity) * p.perOne * l.quantity,
             );
+        }
 
       const unitCost = await this.unitCosts(m, [...need.keys()]);
       const items = need.size
@@ -226,11 +245,14 @@ export class OrderStockService {
         for (const p of l.parts) {
           const used = milli(p.perOne * l.quantity) / 1000;
           const ingredients = recipeBy.get(p.coreItemId) ?? [];
-          const cost = ingredients.reduce(
-            (sum, r) =>
-              sum + num(r.quantity) * used * (unitCost.get(r.item_id) ?? 0),
-            0,
-          );
+          const notReady = waiting.has(p.coreItemId);
+          const cost = notReady
+            ? 0
+            : ingredients.reduce(
+                (sum, r) =>
+                  sum + num(r.quantity) * used * (unitCost.get(r.item_id) ?? 0),
+                0,
+              );
           rows.push(
             ociRepo.create({
               ...base,
@@ -238,9 +260,11 @@ export class OrderStockService {
               core_item_name: coreName.get(p.coreItemId) ?? null,
               quantity: used,
               cost: money(cost),
-              status: ingredients.length
-                ? OrderCoreItemStatus.USED
-                : OrderCoreItemStatus.NO_RECIPE,
+              status: notReady
+                ? OrderCoreItemStatus.NOT_READY
+                : ingredients.length
+                  ? OrderCoreItemStatus.USED
+                  : OrderCoreItemStatus.NO_RECIPE,
             }),
           );
         }
