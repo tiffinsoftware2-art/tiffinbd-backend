@@ -34,6 +34,8 @@ import {
 import { StockReset, StockResetLine } from './entities/stock-reset.entities';
 import { StockResetController } from './stock-reset.controller';
 import { StockResetService } from './stock-reset.service';
+import { InventoryWipeController } from './inventory-wipe.controller';
+import { InventoryWipeService } from './inventory-wipe.service';
 import { StockReportService } from './stock-report.service';
 import { InventoryExportService } from './inventory-export.service';
 import { InventoryImportController } from './inventory-import.controller';
@@ -70,6 +72,7 @@ import { InventoryImportService } from './inventory-import.service';
     KitchenController,
     StockLevelsController,
     StockResetController,
+    InventoryWipeController,
     InventoryImportController,
   ],
   providers: [
@@ -80,6 +83,7 @@ import { InventoryImportService } from './inventory-import.service';
     KitchenService,
     StockLevelsService,
     StockResetService,
+    InventoryWipeService,
     RecipeExportService,
     InventoryImportService,
   ],
