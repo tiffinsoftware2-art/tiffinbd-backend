@@ -12,6 +12,10 @@ import {
 } from './dto/inventory-wipe.dto';
 import { InventoryPurchase } from './entities/inventory-purchase.entity';
 import { InventoryService } from './inventory.service';
+import {
+  PurchaseDeleteService,
+  PurchaseRemoval,
+} from './purchase-delete.service';
 
 type Part = 'stock' | 'recipes' | 'items';
 
@@ -48,6 +52,8 @@ const TABLES: Record<Part, string[]> = {
 // points to (or needs) one being deleted.
 const BUSY = new Set([1205, 1213, 1451, 1452]);
 
+const r3 = (v: number): number => Math.round(v * 1000) / 1000;
+
 export type WipeCounts = Record<string, number>;
 
 /**
@@ -63,6 +69,7 @@ export class InventoryWipeService {
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly inventory: InventoryService,
+    private readonly purchaseDelete: PurchaseDeleteService,
   ) {}
 
   // Central's purchases to choose from, newest first.
@@ -75,12 +82,14 @@ export class InventoryWipeService {
     });
   }
 
-  // Deletes each purchase by the same rules as deleting one by hand: those
-  // whose stock was sent out are kept and reported. Newest first, because the
-  // oldest stock is what was sent out first.
+  // Deletes each purchase whatever happened to it, also taking its stock out
+  // of the outlets and the kitchen (see PurchaseDeleteService). `kept` is only
+  // for one that failed, e.g. its stock is being changed right now.
   async deletePurchases(ids: string[]): Promise<{
     deleted: number;
     kept: { id: string; item_name: string; message: string }[];
+    // Per item: stock taken out by place, and what was already used.
+    removed: PurchaseRemoval[];
   }> {
     const rows = await this.dataSource.getRepository(InventoryPurchase).find({
       where: { id: In(ids) },
@@ -88,11 +97,23 @@ export class InventoryWipeService {
       order: { created_at: 'DESC', id: 'DESC' },
     });
     let deleted = 0;
+    const removed = new Map<string, PurchaseRemoval>();
     const kept: { id: string; item_name: string; message: string }[] = [];
     for (const p of rows) {
       try {
-        await this.inventory.removePurchase(p.id);
+        const r = await this.purchaseDelete.remove(p.id);
         deleted++;
+        const sum = removed.get(r.item_id);
+        if (!sum) {
+          removed.set(r.item_id, r);
+          continue;
+        }
+        sum.used = r3(sum.used + r.used);
+        for (const x of r.removed) {
+          const same = sum.removed.find((y) => y.place === x.place);
+          if (same) same.quantity = r3(same.quantity + x.quantity);
+          else sum.removed.push(x);
+        }
       } catch (e) {
         // One failure must not hide what was already deleted.
         kept.push({
@@ -105,7 +126,7 @@ export class InventoryWipeService {
         });
       }
     }
-    return { deleted, kept };
+    return { deleted, kept, removed: [...removed.values()] };
   }
 
   async counts(): Promise<WipeCounts> {

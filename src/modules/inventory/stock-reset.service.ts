@@ -253,13 +253,13 @@ export class StockResetService {
   }
 
   async undo(id: string, userId: string | null): Promise<{ undone: true }> {
-    // Read up front: only a ZERO line at central can still change (when a
-    // purchase is deleted), and undoing one doesn't use its quantity.
-    const lines = await this.dataSource.getRepository(StockResetLine).find({
+    // Only to know which items to lock: the lines are read again after that,
+    // because deleting a purchase can change them.
+    const found = await this.dataSource.getRepository(StockResetLine).find({
       where: { reset_id: id },
       relations: { item: true, branch: true },
     });
-    if (!lines.length)
+    if (!found.length)
       throw new NotFoundException(`Stock reset ${id} not found`);
     return this.exclusive(async (m) => {
       const [head]: { action: StockResetAction; undone_at: Date | null }[] =
@@ -270,8 +270,12 @@ export class StockResetService {
       if (head.undone_at)
         throw new ConflictException('This was already undone.');
       const stock = await this.lockStock(m, [
-        ...new Set(lines.map((l) => l.item_id)),
+        ...new Set(found.map((l) => l.item_id)),
       ]);
+      const lines = await m.getRepository(StockResetLine).find({
+        where: { reset_id: id },
+        relations: { item: true, branch: true },
+      });
       // Taking a return back out of central needs the stock to still be there.
       if (head.action === StockResetAction.RETURN)
         for (const l of lines) {

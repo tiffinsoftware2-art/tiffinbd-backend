@@ -392,7 +392,12 @@ export function valueStock(
           outletEv,
           key,
           q > 0
-            ? { ...base, field: 'corrections', dir: 'in', unit: fb(mv.item_id) }
+            ? {
+                ...base,
+                field: 'corrections',
+                dir: 'in',
+                unit: recorded() ?? fb(mv.item_id),
+              }
             : { ...base, field: 'corrections', dir: 'out', signed: true },
         );
         break;

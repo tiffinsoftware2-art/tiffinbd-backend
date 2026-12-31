@@ -36,6 +36,7 @@ import { StockResetController } from './stock-reset.controller';
 import { StockResetService } from './stock-reset.service';
 import { InventoryWipeController } from './inventory-wipe.controller';
 import { InventoryWipeService } from './inventory-wipe.service';
+import { PurchaseDeleteService } from './purchase-delete.service';
 import { StockReportService } from './stock-report.service';
 import { InventoryExportService } from './inventory-export.service';
 import { InventoryImportController } from './inventory-import.controller';
@@ -84,6 +85,7 @@ import { InventoryImportService } from './inventory-import.service';
     StockLevelsService,
     StockResetService,
     InventoryWipeService,
+    PurchaseDeleteService,
     RecipeExportService,
     InventoryImportService,
   ],
