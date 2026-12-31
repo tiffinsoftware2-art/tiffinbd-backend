@@ -32,8 +32,10 @@ import {
 } from './dto/kitchen.dto';
 import type { ImportUpload } from './inventory-import.service';
 import { KitchenReceiveImportService } from './kitchen-receive-import.service';
+import { kitchenStockReport } from './kitchen-stock-report';
 import { KitchenService } from './kitchen.service';
 import { RecipeExportService } from './recipe-export.service';
+import { buildPdf, buildXlsx } from './report-export';
 import { StockResetService } from './stock-reset.service';
 
 type Upload = ImportUpload | undefined;
@@ -70,6 +72,26 @@ export class KitchenController {
   @Permission('kitchen', PermissionLevel.VIEW)
   stock() {
     return this.kitchen.stock();
+  }
+
+  // The same list as an Excel file (default) or PDF.
+  @Get('stock-report')
+  @Permission('kitchen', PermissionLevel.VIEW)
+  async stockReport(@Res() res: Response, @Query('format') format?: string) {
+    const pdf = format === 'pdf';
+    const doc = kitchenStockReport(await this.kitchen.stock());
+    const buffer = pdf ? await buildPdf(doc, false) : await buildXlsx(doc);
+    res.setHeader(
+      'Content-Type',
+      pdf
+        ? 'application/pdf'
+        : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="kitchen_stock_${toDhakaDateStr()}.${pdf ? 'pdf' : 'xlsx'}"`,
+    );
+    res.end(buffer);
   }
 
   // Final products only: what deleting this stock would put back.

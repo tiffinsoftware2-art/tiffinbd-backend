@@ -265,6 +265,7 @@ export class KitchenService {
     return rows
       .map((r) => ({
         item_id: r.item_id,
+        code: r.item?.code ?? '',
         item_name: r.item?.name ?? '',
         unit: r.item?.unit?.name ?? '',
         kind: r.item?.kind ?? 'RAW',
