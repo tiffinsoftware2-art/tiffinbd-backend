@@ -3,6 +3,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { PlatformCommission } from './platform-commission.entity';
 import { dhakaShiftExpr } from '../../common/utils/dhaka-time';
+import { PurchasePriceService } from '../inventory/purchase-price.service';
 
 const num = (v: unknown): number =>
   v === null || v === undefined ? 0 : Number(v);
@@ -51,7 +52,10 @@ export interface ProfitGroup {
 
 @Injectable()
 export class ProfitService {
-  constructor(@InjectDataSource() private readonly ds: DataSource) {}
+  constructor(
+    @InjectDataSource() private readonly ds: DataSource,
+    private readonly prices: PurchasePriceService,
+  ) {}
 
   async commissions(): Promise<Record<string, number>> {
     const rows = await this.ds.getRepository(PlatformCommission).find();
@@ -75,6 +79,8 @@ export class ProfitService {
   // Profit of COMPLETED orders in a Dhaka date range: what the customer paid
   // minus the ingredients the order used (the stock cost recorded when the
   // order was completed, oldest stock first at its purchase price).
+  // While any purchase has no price, cost and profit would be wrong, so they
+  // are null and `missing_prices` says which purchases need one.
   async report(opts: {
     from: string;
     to: string;
@@ -184,9 +190,12 @@ export class ProfitService {
     const sales = out.reduce((s, g) => s + g.sales, 0);
     const cost = out.reduce((s, g) => s + g.cost, 0);
     const commission = out.reduce((s, g) => s + g.commission, 0);
-    return {
+    const missing = await this.prices.missing();
+    const hidden = { cost: null, profit: null, margin: null };
+    const report = {
       from: opts.from,
       to: opts.to,
+      missing_prices: missing,
       groups: out,
       total: {
         orders: out.reduce((s, g) => s + g.orders, 0),
@@ -198,6 +207,16 @@ export class ProfitService {
           sales > 0 ? money(((sales - commission - cost) / sales) * 100) : null,
         no_cost_orders: out.reduce((s, g) => s + g.no_cost_orders, 0),
       },
+    };
+    if (!missing.length) return report;
+    return {
+      ...report,
+      groups: out.map((g) => ({
+        ...g,
+        ...hidden,
+        rows: g.rows.map((r) => ({ ...r, cost: null, profit: null })),
+      })),
+      total: { ...report.total, ...hidden },
     };
   }
 }

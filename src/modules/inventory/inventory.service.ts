@@ -30,6 +30,8 @@ import { InventoryTransfer } from './entities/inventory-transfer.entity';
 import { InventoryUnit } from './entities/inventory-unit.entity';
 import { InventoryCategory } from './entities/inventory-category.entity';
 import { BranchStockService } from './branch-stock.service';
+import { PurchaseDeleteService } from './purchase-delete.service';
+import { PurchasePriceService } from './purchase-price.service';
 import { BranchStock } from './entities/branch-stock.entity';
 import { itemDefaultQty, unitCosts } from './unit-cost.util';
 import { StockPlace, StockResetLine } from './entities/stock-reset.entities';
@@ -204,6 +206,8 @@ export class InventoryService {
     @InjectRepository(Branch)
     private readonly branches: Repository<Branch>,
     private readonly stock: BranchStockService,
+    private readonly history: PurchaseDeleteService,
+    private readonly prices: PurchasePriceService,
   ) {}
 
   // ── Units ────────────────────────────────────────────────────────────────
@@ -1003,16 +1007,19 @@ export class InventoryService {
   }
 
   // Lowering a purchase's quantity must not leave central stock below what
-  // has already been sent to outlets.
+  // has already been sent to outlets. The first price of a purchase that had
+  // none also goes to everything its stock was used for.
   async updatePurchase(
     id: string,
     dto: UpdateInventoryPurchaseDto,
   ): Promise<InventoryPurchaseView> {
-    return this.dataSource.transaction(async (m) => {
+    return this.history.whenFree(async (m) => {
       const repo = m.getRepository(InventoryPurchase);
       const p = await repo.findOneBy({ id });
       if (!p) throw new NotFoundException(`Purchase ${id} not found`);
       const item = await this.lockItem(m, p.item_id);
+      const firstPrice = num(p.total_price) <= 0 && num(dto.total_price) > 0;
+      if (firstPrice) await this.history.lock(m, p.item_id);
       if (dto.quantity !== undefined) {
         const { purchased, sent } = await this.stockParts(m, p.item_id, {
           purchaseId: id,
@@ -1033,9 +1040,16 @@ export class InventoryService {
         p.invoice_no =
           dto.invoice_no.trim() || defaultInvoiceNo(p.purchased_at);
       const saved = await repo.save(p);
+      if (firstPrice)
+        await this.prices.spread(
+          m,
+          p.item_id,
+          id,
+          num(p.total_price) / num(p.quantity),
+        );
       saved.item = item;
       return this.purchaseView(saved);
-    });
+    }, 'The change was not saved');
   }
 
   // Stock of this purchase that a Stock Reset set to zero is taken out of the

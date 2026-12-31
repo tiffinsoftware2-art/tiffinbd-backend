@@ -77,30 +77,36 @@ export class PurchaseDeleteService {
       .getRepository(InventoryPurchase)
       .findOneBy({ id });
     if (!found) throw new NotFoundException(`Purchase ${id} not found`);
-    // Locks are taken without waiting, so this can never make an order's own
-    // stock update fail with a deadlock.
+    return this.whenFree(
+      (m) => this.removeLocked(m, id, found.item_id),
+      'This purchase was not deleted',
+    );
+  }
+
+  // Runs `work` in a transaction, again if the stock was busy. Locks are taken
+  // without waiting, so this can never make an order's own stock update fail
+  // with a deadlock. Every read sees what is saved at that moment, so reads
+  // after a lock are up to date.
+  async whenFree<T>(
+    work: (m: EntityManager) => Promise<T>,
+    failed: string,
+  ): Promise<T> {
     for (let attempt = 1; ; attempt++) {
       try {
-        return await this.dataSource.transaction((m) =>
-          this.removeLocked(m, id, found.item_id),
-        );
+        return await this.dataSource.transaction('READ COMMITTED', work);
       } catch (e) {
         if (!BUSY.has(num((e as { errno?: number }).errno))) throw e;
         if (attempt >= 10)
           throw new ConflictException(
-            'Stock is being changed by someone else right now. This purchase was not deleted; try again in a moment.',
+            `Stock is being changed by someone else right now. ${failed}; try again in a moment.`,
           );
         await sleep(100 * attempt);
       }
     }
   }
 
-  private async removeLocked(
-    m: EntityManager,
-    id: string,
-    itemId: string,
-  ): Promise<PurchaseRemoval> {
-    // Before any other read, so everything below is up to date.
+  // Nobody else can change this item's stock until the transaction ends.
+  async lock(m: EntityManager, itemId: string): Promise<void> {
     await m.query(
       'SELECT id FROM inventory_items WHERE id = ? FOR UPDATE NOWAIT',
       [itemId],
@@ -113,7 +119,14 @@ export class PurchaseDeleteService {
       'SELECT id FROM branch_stock WHERE item_id = ? FOR UPDATE NOWAIT',
       [itemId],
     );
+  }
 
+  private async removeLocked(
+    m: EntityManager,
+    id: string,
+    itemId: string,
+  ): Promise<PurchaseRemoval> {
+    await this.lock(m, itemId);
     const { places, moves, lines, item } = await this.load(m, itemId);
     if (!places.get(CENTRAL)!.ins.some((i) => i.key === id))
       throw new NotFoundException(`Purchase ${id} not found`);
@@ -161,9 +174,7 @@ export class PurchaseDeleteService {
     }
 
     // ── What left ──
-    const tableBy = new Map<string, string>();
-    for (const [table, rows] of await this.sentRecords(m, itemId))
-      for (const r of rows) tableBy.set(r.id, table);
+    const tableBy = await this.sentTables(m, itemId);
     for (const [key, { cut, share }] of trace.outs) {
       const table = tableBy.get(key);
       if (table)
@@ -283,25 +294,27 @@ export class PurchaseDeleteService {
     );
   }
 
-  // Records of the item leaving central or the kitchen, by table.
-  private async sentRecords(m: EntityManager, itemId: string) {
+  // Records of the item leaving central or the kitchen: the table each is in.
+  async sentTables(m: EntityManager, itemId: string) {
     const tables = [
       'inventory_transfers',
       'kitchen_receipts',
       'kitchen_transfers',
       'kitchen_production_inputs',
     ];
-    const out: [string, { id: string }[]][] = [];
-    for (const t of tables)
-      out.push([
-        t,
-        await m.query(`SELECT id FROM ${t} WHERE item_id = ?`, [itemId]),
-      ]);
+    const out = new Map<string, string>();
+    for (const t of tables) {
+      const rows: { id: string }[] = await m.query(
+        `SELECT id FROM ${t} WHERE item_id = ?`,
+        [itemId],
+      );
+      for (const r of rows) out.set(r.id, t);
+    }
     return out;
   }
 
   // Every place's history of one item, oldest first.
-  private async load(m: EntityManager, itemId: string) {
+  async load(m: EntityManager, itemId: string) {
     const [item]: { name: string; unit: string }[] = await m.query(
       'SELECT i.name, u.name AS unit FROM inventory_items i JOIN inventory_units u ON u.id = i.unit_id WHERE i.id = ?',
       [itemId],
@@ -336,8 +349,14 @@ export class PurchaseDeleteService {
       );
     const kitchenIn: { id: string; quantity: string; value: string | null }[] =
       await m.query(
-        'SELECT id, quantity, total_value AS value FROM kitchen_receipts WHERE item_id = ? ORDER BY created_at, id',
-        [itemId],
+        'SELECT id, quantity, value FROM (' +
+          'SELECT id, quantity, total_value AS value, created_at FROM kitchen_receipts WHERE item_id = ? ' +
+          // Final products: made there, or taken back from outlets.
+          'UNION ALL SELECT id, quantity, cost, created_at FROM kitchen_productions WHERE item_id = ? ' +
+          'UNION ALL SELECT id, quantity, value, created_at FROM stock_reset_lines ' +
+          "WHERE item_id = ? AND place = 'KITCHEN' AND active = 1 AND quantity > 0" +
+          ') x ORDER BY created_at, id',
+        [itemId, itemId, itemId],
       );
     const kitchenOut: { id: string; kind: string; quantity: string }[] =
       await m.query(
@@ -410,15 +429,28 @@ export class PurchaseDeleteService {
       onHand: milli(kitchen?.quantity),
     });
 
-    // Stock taken back to central is one line there for all outlets together.
+    // Stock taken back is one line for all outlets together: at central, or in
+    // the kitchen for final products.
     const returnLine = new Map(
       lines
-        .filter((l) => l.place === 'CENTRAL' && num(l.quantity) > 0)
-        .map((l) => [l.reset_id, l.id]),
+        .filter((l) => l.place !== 'OUTLET' && num(l.quantity) > 0)
+        .map((l) => [
+          l.reset_id,
+          { id: l.id, place: l.place === 'KITCHEN' ? KITCHEN : CENTRAL },
+        ]),
     );
     const returned = new Map<string, number>();
     const spent = new Map<string, number>();
     const have = new Map(outlets.map((o) => [o.branch_id, milli(o.quantity)]));
+    // Stock at that moment, to know what was oversold. Starts with older stock
+    // that has no record.
+    const then = new Map<string, number>();
+    for (const [id, now] of have) {
+      const recorded = moves
+        .filter((mv) => mv.branch_id === id)
+        .reduce((s, mv) => s + milli(mv.quantity), 0);
+      then.set(id, Math.max(now - recorded, 0));
+    }
     for (const mv of moves) {
       let p = places.get(mv.branch_id);
       if (!p)
@@ -427,6 +459,8 @@ export class PurchaseDeleteService {
           (p = { ins: [], outs: [], onHand: have.get(mv.branch_id) ?? 0 }),
         );
       const q = milli(mv.quantity);
+      const had = then.get(mv.branch_id) ?? 0;
+      then.set(mv.branch_id, had + q);
       if (mv.type === 'ADJUSTMENT' && q > 0 && mv.note === USED_NOTE) {
         // Belongs to what was used, never to stock that is still there or
         // moved on: set off against it below.
@@ -438,7 +472,12 @@ export class PurchaseDeleteService {
         continue;
       }
       if (q === 0) continue;
-      const out: TraceOut = { key: mv.id, qty: -q, kind: 'used' };
+      const out: TraceOut = {
+        key: mv.id,
+        qty: -q,
+        kind: 'used',
+        short: Math.min(Math.max(-(had + q), 0), -q),
+      };
       if (mv.type === 'RESET') out.kind = 'reset';
       if (mv.type === 'OUTLET_OUT') {
         out.kind = 'moved';
@@ -446,11 +485,11 @@ export class PurchaseDeleteService {
       }
       if (mv.type === 'RETURN_OUT') {
         out.kind = 'moved';
-        const key = returnLine.get(mv.reset_id ?? '');
-        if (key) {
-          const offset = returned.get(key) ?? 0;
-          out.to = { place: CENTRAL, key, offset };
-          returned.set(key, offset - q);
+        const line = returnLine.get(mv.reset_id ?? '');
+        if (line) {
+          const offset = returned.get(line.id) ?? 0;
+          out.to = { place: line.place, key: line.id, offset };
+          returned.set(line.id, offset - q);
         }
       }
       p.outs.push(out);

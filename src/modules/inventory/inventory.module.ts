@@ -37,6 +37,7 @@ import { StockResetService } from './stock-reset.service';
 import { InventoryWipeController } from './inventory-wipe.controller';
 import { InventoryWipeService } from './inventory-wipe.service';
 import { PurchaseDeleteService } from './purchase-delete.service';
+import { PurchasePriceService } from './purchase-price.service';
 import { StockReportService } from './stock-report.service';
 import { InventoryExportService } from './inventory-export.service';
 import { InventoryImportController } from './inventory-import.controller';
@@ -86,6 +87,7 @@ import { InventoryImportService } from './inventory-import.service';
     StockResetService,
     InventoryWipeService,
     PurchaseDeleteService,
+    PurchasePriceService,
     RecipeExportService,
     InventoryImportService,
   ],
@@ -95,6 +97,7 @@ import { InventoryImportService } from './inventory-import.service';
     StockReportService,
     RecipeExportService,
     KitchenService,
+    PurchasePriceService,
   ],
 })
 export class InventoryModule {}

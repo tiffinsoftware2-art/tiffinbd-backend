@@ -20,6 +20,9 @@ export interface TraceOut {
   // used:  sold, cooked or counted away.
   // reset: set to zero by a Stock Reset.
   kind: 'moved' | 'used' | 'reset';
+  // How much of it wasn't in stock at that moment (oversold). That part was
+  // worth the item's average price, not a layer's.
+  short?: number;
   // The layer it became there, and where in that layer it starts.
   to?: { place: string; key: string; offset: number };
 }
@@ -154,5 +157,98 @@ export function tracePurchase(
       pos += o.qty;
     }
   }
+  return result;
+}
+
+export interface Repriced {
+  // By record of what left: what it is worth now, the quantity that is for
+  // (thousandths), and how much of it is the price change.
+  outs: Map<string, { qty: number; value: number; change: number }>;
+  // By layer: what it is worth now.
+  ins: Map<string, number>;
+}
+
+// What everything that came from a layer is worth once that layer has a new
+// price per unit. Only records the price reaches are returned. A delivery made
+// of several batches has one average price, so all of it changes.
+export function repriceLayer(
+  places: Map<string, TracePlace>,
+  startKey: string,
+  unit: number,
+  fallback: number,
+): Repriced {
+  const settled = [...places.values()].map(settle);
+  const before = new Map<string, number>();
+  const size = new Map<string, number>();
+  for (const { ins } of settled)
+    for (const i of ins)
+      if (i.key) {
+        before.set(i.key, i.unit ?? fallback);
+        size.set(i.key, i.qty);
+      }
+  const now = new Map(before);
+  now.set(startKey, unit);
+  const reached = new Set([startKey]);
+  const result: Repriced = { outs: new Map(), ins: new Map() };
+
+  // Stock can go round (outlet to outlet, back to central), so this repeats
+  // until the prices stop moving.
+  for (let pass = 0; pass < 200; pass++) {
+    let moved = false;
+    const into = new Map<
+      string,
+      { qty: number; value: number; hit: boolean }
+    >();
+    for (const { ins, outs } of settled) {
+      let pos = 0;
+      for (const o of outs) {
+        let value = 0;
+        let change = 0;
+        let priced = 0;
+        const inStock = o.qty - Math.min(o.short ?? 0, o.qty);
+        let hit = false;
+        let base = 0;
+        for (const i of ins) {
+          const n = Math.min(pos + inStock, base + i.qty) - Math.max(pos, base);
+          base += i.qty;
+          if (n <= 0) continue;
+          const u = i.key ? now.get(i.key)! : fallback;
+          value += n * u;
+          priced += n;
+          if (!reached.has(i.key)) continue;
+          hit = true;
+          change += n * (u - before.get(i.key)!);
+        }
+        // The average price has changed as well.
+        if (priced < o.qty) hit = true;
+        value += (o.qty - priced) * fallback;
+        pos += o.qty;
+        if (hit && o.key)
+          result.outs.set(o.key, {
+            qty: o.qty,
+            value: value / 1000,
+            change: change / 1000,
+          });
+        if (o.to) {
+          const g = into.get(o.to.key) ?? { qty: 0, value: 0, hit: false };
+          into.set(o.to.key, g);
+          g.qty += o.qty;
+          g.value += value;
+          g.hit ||= hit;
+        }
+      }
+    }
+    for (const [key, g] of into) {
+      if (!g.hit || !now.has(key) || key === startKey) continue;
+      const next = g.value / g.qty;
+      if (!reached.has(key) || Math.abs(next - now.get(key)!) > 1e-9)
+        moved = true;
+      reached.add(key);
+      now.set(key, next);
+    }
+    if (!moved) break;
+  }
+  for (const key of reached)
+    result.ins.set(key, (now.get(key)! * (size.get(key) ?? 0)) / 1000);
   return result;
 }
