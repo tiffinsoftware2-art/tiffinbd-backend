@@ -175,7 +175,7 @@ export const PERMISSION_AREAS: PermissionArea[] = [
     key: 'kitchen_production',
     label: 'Kitchen → Making batches',
     description:
-      'Record and undo production batches. Also needs access to the Central Kitchen page.',
+      'Record and undo production batches, and delete final products from the kitchen stock (their ingredients go back). Also needs access to the Central Kitchen page.',
     levels: ALL3,
     branchRoleMax: OFF,
     defaults: d(EDIT, VIEW, VIEW, OFF, OFF),

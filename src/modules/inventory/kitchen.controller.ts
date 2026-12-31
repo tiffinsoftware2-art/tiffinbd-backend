@@ -4,6 +4,7 @@ import {
   Delete,
   Get,
   Param,
+  ParseFloatPipe,
   ParseUUIDPipe,
   Patch,
   Post,
@@ -59,6 +60,24 @@ export class KitchenController {
   @Permission('kitchen', PermissionLevel.VIEW)
   stock() {
     return this.kitchen.stock();
+  }
+
+  // Final products only: what deleting this stock would put back.
+  @Get('stock/:id')
+  @Permission('kitchen', PermissionLevel.VIEW)
+  unmakePreview(@Param('id', ParseUUIDPipe) id: string) {
+    return this.kitchen.unmakePreview(id);
+  }
+
+  // Delete a final product's kitchen stock; its ingredients go back.
+  @Audit('KITCHEN_STOCK_DELETE', 'inventory_item')
+  @Delete('stock/:id')
+  @Permission('kitchen_production', PermissionLevel.EDIT)
+  unmake(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('quantity', ParseFloatPipe) quantity: number,
+  ) {
+    return this.kitchen.unmake(id, quantity);
   }
 
   // Units (for a new final product) and active outlets (to send to).

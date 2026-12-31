@@ -43,6 +43,7 @@ import {
   noResetSince,
   fifoCost,
   fifoWorth,
+  kitchenOnHand,
   kitchenQueue,
   kitchenTakeCost,
 } from './fifo.util';
@@ -71,6 +72,21 @@ export interface KitchenHistoryRow {
   cost: number | null;
   inputs: { item_name: string; unit: string; quantity: number }[];
   note: string | null;
+}
+
+// Deleting a final product's kitchen stock: what goes, and the raw materials
+// that come back.
+export interface UnmakePlan {
+  item_id: string;
+  item_name: string;
+  unit: string;
+  quantity: number;
+  ingredients: {
+    item_id: string;
+    item_name: string;
+    unit: string;
+    quantity: number;
+  }[];
 }
 
 // Central Kitchen (D): a sub-store of central. Receives raw materials from
@@ -492,6 +508,115 @@ export class KitchenService {
       await repo.remove(p);
     });
     return { deleted: true };
+  }
+
+  // What deleting a final product's kitchen stock would put back.
+  async unmakePreview(itemId: string): Promise<UnmakePlan> {
+    const m = this.dataSource.manager;
+    return (await this.unmakePlan(m, itemId, await kitchenOnHand(m, itemId)))
+      .plan;
+  }
+
+  // Deletes what the kitchen has of a final product: it goes back into the raw
+  // materials it was made from, in the kitchen. What was already sent to
+  // outlets stays. `expected` = the stock the user was shown.
+  async unmake(itemId: string, expected: number): Promise<UnmakePlan> {
+    return this.dataSource.transaction(async (m) => {
+      await this.inventory.lockItem(m, itemId);
+      const row = await this.lockKitchenRow(m, itemId);
+      const have = num(row.quantity);
+      if (milli(have) !== milli(expected))
+        throw new ConflictException(
+          'The kitchen stock of this product just changed. Check the new amount and try again.',
+        );
+      const { plan, parts } = await this.unmakePlan(m, itemId, have);
+      const back = new Map<string, number>();
+      for (const { made, take, inputs } of parts) {
+        for (const { input, quantity } of inputs)
+          back.set(
+            input.item_id,
+            (back.get(input.item_id) ?? 0) + milli(quantity),
+          );
+        if (take === milli(num(made.quantity))) {
+          await m.getRepository(KitchenProduction).remove(made);
+          continue;
+        }
+        // Part of this batch was already sent: that part stays as it was.
+        const left = 1 - take / milli(num(made.quantity));
+        for (const { input, quantity } of inputs)
+          await m.getRepository(KitchenProductionInput).update(input.id, {
+            quantity: (milli(num(input.quantity)) - milli(quantity)) / 1000,
+            cost: money(num(input.cost) * left),
+          });
+        await m.getRepository(KitchenProduction).update(made.id, {
+          quantity: (milli(num(made.quantity)) - take) / 1000,
+          batches: Math.max(milli(num(made.batches) * left), 1) / 1000,
+          cost: money(num(made.cost) * left),
+        });
+      }
+      for (const id of [...back.keys()].sort()) {
+        const raw = await this.lockKitchenRow(m, id);
+        raw.quantity = (milli(num(raw.quantity)) + back.get(id)!) / 1000;
+        await m.getRepository(KitchenStock).save(raw);
+      }
+      // Off the kitchen's list until it is made again.
+      await m.getRepository(KitchenStock).remove(row);
+      return plan;
+    });
+  }
+
+  // The kitchen sends its oldest stock first, so what is left came from the
+  // newest batches.
+  private async unmakePlan(m: EntityManager, itemId: string, have: number) {
+    const item = await m.getRepository(InventoryItem).findOne({
+      where: { id: itemId, kind: 'FINAL' },
+      relations: { unit: true },
+    });
+    if (!item) throw new NotFoundException('Final product not found.');
+    const batches = await m.getRepository(KitchenProduction).find({
+      where: { item_id: itemId },
+      relations: { inputs: { item: true } },
+      order: { created_at: 'DESC', id: 'DESC' },
+    });
+    let left = milli(have);
+    const parts: {
+      made: KitchenProduction;
+      take: number; // thousandths
+      inputs: { input: KitchenProductionInput; quantity: number }[];
+    }[] = [];
+    const sum = new Map<string, UnmakePlan['ingredients'][number]>();
+    for (const made of batches) {
+      if (left <= 0) break;
+      const all = milli(num(made.quantity));
+      const take = Math.min(left, all);
+      if (take <= 0) continue;
+      left -= take;
+      const inputs = (made.inputs ?? []).map((input) => ({
+        input,
+        quantity: milli((num(input.quantity) * take) / all) / 1000,
+      }));
+      parts.push({ made, take, inputs });
+      for (const { input, quantity } of inputs) {
+        const s = sum.get(input.item_id) ?? {
+          item_id: input.item_id,
+          item_name: input.item?.name ?? '',
+          unit: input.unit_name,
+          quantity: 0,
+        };
+        s.quantity = milli(s.quantity + quantity) / 1000;
+        sum.set(input.item_id, s);
+      }
+    }
+    const plan: UnmakePlan = {
+      item_id: itemId,
+      item_name: item.name,
+      unit: item.unit?.name ?? '',
+      quantity: have,
+      ingredients: [...sum.values()]
+        .filter((s) => s.quantity > 0)
+        .sort((a, b) => a.item_name.localeCompare(b.item_name)),
+    };
+    return { plan, parts };
   }
 
   // ── Kitchen → outlets ────────────────────────────────────────────────────

@@ -696,11 +696,17 @@ export class StockResetService {
     itemId: string,
     delta: number,
   ): Promise<void> {
-    if (place === StockPlace.KITCHEN)
+    if (place === StockPlace.KITCHEN) {
+      // A product deleted from the kitchen's list has no row.
+      await m.query(
+        'INSERT IGNORE INTO kitchen_stock (id, item_id, quantity) VALUES (UUID(), ?, 0)',
+        [itemId],
+      );
       await m.query(
         'UPDATE kitchen_stock SET quantity = quantity + ? WHERE item_id = ?',
         [r3(delta), itemId],
       );
+    }
     if (place === StockPlace.OUTLET)
       await m.query(
         'UPDATE branch_stock SET quantity = quantity + ? WHERE branch_id = ? AND item_id = ?',
