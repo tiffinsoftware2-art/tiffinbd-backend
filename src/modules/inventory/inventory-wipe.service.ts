@@ -1,11 +1,17 @@
 import {
   BadRequestException,
   ConflictException,
+  HttpException,
   Injectable,
 } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource } from 'typeorm';
-import { InventoryWipeDto } from './dto/inventory-wipe.dto';
+import { DataSource, In } from 'typeorm';
+import {
+  InventoryWipeDto,
+  WipePurchaseListDto,
+} from './dto/inventory-wipe.dto';
+import { InventoryPurchase } from './entities/inventory-purchase.entity';
+import { InventoryService } from './inventory.service';
 
 type Part = 'stock' | 'recipes' | 'items';
 
@@ -54,7 +60,53 @@ export type WipeCounts = Record<string, number>;
  */
 @Injectable()
 export class InventoryWipeService {
-  constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
+  constructor(
+    @InjectDataSource() private readonly dataSource: DataSource,
+    private readonly inventory: InventoryService,
+  ) {}
+
+  // Central's purchases to choose from, newest first.
+  purchases(opts: WipePurchaseListDto) {
+    return this.inventory.findPurchases({
+      from: opts.from ? new Date(`${opts.from}T00:00:00+06:00`) : undefined,
+      to: opts.to ? new Date(`${opts.to}T23:59:59+06:00`) : undefined,
+      limit: 5000,
+      maxLimit: 5000,
+    });
+  }
+
+  // Deletes each purchase by the same rules as deleting one by hand: those
+  // whose stock was sent out are kept and reported. Newest first, because the
+  // oldest stock is what was sent out first.
+  async deletePurchases(ids: string[]): Promise<{
+    deleted: number;
+    kept: { id: string; item_name: string; message: string }[];
+  }> {
+    const rows = await this.dataSource.getRepository(InventoryPurchase).find({
+      where: { id: In(ids) },
+      relations: { item: true },
+      order: { created_at: 'DESC', id: 'DESC' },
+    });
+    let deleted = 0;
+    const kept: { id: string; item_name: string; message: string }[] = [];
+    for (const p of rows) {
+      try {
+        await this.inventory.removePurchase(p.id);
+        deleted++;
+      } catch (e) {
+        // One failure must not hide what was already deleted.
+        kept.push({
+          id: p.id,
+          item_name: p.item?.name ?? '',
+          message:
+            e instanceof HttpException
+              ? e.message
+              : 'Could not be deleted right now. Try again.',
+        });
+      }
+    }
+    return { deleted, kept };
+  }
 
   async counts(): Promise<WipeCounts> {
     const count = async (from: string): Promise<number> => {
