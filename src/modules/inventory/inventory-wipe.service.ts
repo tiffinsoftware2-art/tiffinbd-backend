@@ -1,0 +1,136 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+} from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
+import { InventoryWipeDto } from './dto/inventory-wipe.dto';
+
+type Part = 'stock' | 'recipes' | 'items';
+
+// Tables of each part, in the order they can be deleted (a table comes before
+// the ones it points to).
+const TABLES: Record<Part, string[]> = {
+  stock: [
+    'branch_stock_movements',
+    'branch_stock',
+    'branch_transfers',
+    'refill_requests',
+    'stock_reset_lines',
+    'stock_resets',
+    'inventory_transfers',
+    'kitchen_transfers',
+    'kitchen_production_inputs',
+    'kitchen_productions',
+    'kitchen_receipts',
+    'kitchen_stock',
+    'inventory_purchases',
+  ],
+  recipes: [
+    'menu_item_components',
+    'platform_menu_item_components',
+    'branch_core_items',
+    'core_item_ingredients',
+    'core_items',
+    'kitchen_recipe_lines',
+  ],
+  items: ['branch_item_levels', 'inventory_items'],
+};
+
+// MySQL: lock wait timeout, deadlock, and a row added meanwhile that still
+// points to (or needs) one being deleted.
+const BUSY = new Set([1205, 1213, 1451, 1452]);
+
+export type WipeCounts = Record<string, number>;
+
+/**
+ * Deletes all inventory data (Super Admin), e.g. demo data before going live.
+ * There is no undo. Never touched: orders and what they sold, customers,
+ * menus, outlets, users, and the units and categories lists.
+ *
+ * Completed orders keep their sales, but the ingredient cost recorded with
+ * the stock they used is part of the stock history, so it goes too.
+ */
+@Injectable()
+export class InventoryWipeService {
+  constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
+
+  async counts(): Promise<WipeCounts> {
+    const count = async (from: string): Promise<number> => {
+      const [r]: { n: string }[] = await this.dataSource.query(
+        `SELECT COUNT(*) AS n FROM ${from}`,
+      );
+      return Number(r.n);
+    };
+    const [
+      items,
+      purchases,
+      transfers,
+      kitchen,
+      movements,
+      resets,
+      coreItems,
+      kitchenRecipes,
+      costedOrders,
+    ] = await Promise.all([
+      count('inventory_items'),
+      count('inventory_purchases'),
+      count('inventory_transfers'),
+      count(
+        '(SELECT id FROM kitchen_receipts UNION ALL SELECT id FROM kitchen_productions UNION ALL SELECT id FROM kitchen_transfers) k',
+      ),
+      count('branch_stock_movements'),
+      count('stock_resets'),
+      count('core_items'),
+      count('(SELECT DISTINCT final_item_id FROM kitchen_recipe_lines) r'),
+      count(
+        "(SELECT DISTINCT order_id FROM branch_stock_movements WHERE type = 'SALE' AND order_id IS NOT NULL) o",
+      ),
+    ]);
+    return {
+      items,
+      purchases,
+      transfers,
+      kitchen,
+      movements,
+      resets,
+      core_items: coreItems,
+      kitchen_recipes: kitchenRecipes,
+      costed_orders: costedOrders,
+    };
+  }
+
+  // All or nothing. Returns how many rows were deleted from each table.
+  async wipe(dto: InventoryWipeDto): Promise<{ deleted: WipeCounts }> {
+    const parts = (['stock', 'recipes', 'items'] as const).filter(
+      (p) => dto[p],
+    );
+    if (!parts.length)
+      throw new BadRequestException('Choose what to delete first.');
+    if (dto.items && !(dto.stock && dto.recipes))
+      throw new BadRequestException(
+        'Items can only be deleted together with their stock history and recipes.',
+      );
+    try {
+      return await this.dataSource.transaction(async (m) => {
+        // Every stock change at central or the kitchen locks its item first.
+        await m.query('SELECT id FROM inventory_items ORDER BY id FOR UPDATE');
+        const deleted: WipeCounts = {};
+        for (const table of parts.flatMap((p) => TABLES[p])) {
+          const r: { affectedRows: number } = await m.query(
+            `DELETE FROM ${table}`,
+          );
+          deleted[table] = r.affectedRows;
+        }
+        return { deleted };
+      });
+    } catch (e) {
+      if (BUSY.has(Number((e as { errno?: number }).errno)))
+        throw new ConflictException(
+          'Stock is being changed by someone else right now. Nothing was deleted; try again in a moment.',
+        );
+      throw e;
+    }
+  }
+}
