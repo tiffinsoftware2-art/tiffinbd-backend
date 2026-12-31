@@ -253,7 +253,8 @@ export class StockResetService {
   }
 
   async undo(id: string, userId: string | null): Promise<{ undone: true }> {
-    // Lines never change apart from `active`, so they can be read up front.
+    // Read up front: only a ZERO line at central can still change (when a
+    // purchase is deleted), and undoing one doesn't use its quantity.
     const lines = await this.dataSource.getRepository(StockResetLine).find({
       where: { reset_id: id },
       relations: { item: true, branch: true },

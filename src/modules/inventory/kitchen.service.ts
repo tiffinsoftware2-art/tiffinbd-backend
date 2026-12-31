@@ -26,6 +26,12 @@ import {
   KitchenStock,
   KitchenTransfer,
 } from './entities/kitchen.entities';
+import { CoreItemIngredient } from '../core-items/entities/core-item-ingredient.entity';
+import { BranchStock } from './entities/branch-stock.entity';
+import { BranchStockMovement } from './entities/branch-stock-movement.entity';
+import { BranchTransfer } from './entities/branch-transfer.entity';
+import { RefillRequest } from './entities/stock-levels.entities';
+import { StockResetLine } from './entities/stock-reset.entities';
 import { InventoryService } from './inventory.service';
 import { unitCosts } from './unit-cost.util';
 import {
@@ -178,6 +184,49 @@ export class KitchenService {
       }
     });
     return this.listFinalProducts();
+  }
+
+  // Deletes a final product and its recipe. A product that was already made or
+  // sent stays, without its recipe, so its stock and history still read right.
+  async removeFinalProduct(
+    id: string,
+  ): Promise<{ deleted: true; product_kept: boolean }> {
+    return this.dataSource.transaction(async (m) => {
+      const item = await this.inventory.lockItem(m, id);
+      if (item.kind !== 'FINAL')
+        throw new NotFoundException(`Final product ${id} not found`);
+      const inCore = await m
+        .getRepository(CoreItemIngredient)
+        .countBy({ item_id: id });
+      if (inCore > 0)
+        throw new ConflictException(
+          `"${item.name}" is used in ${inCore} core item recipe(s) and cannot be deleted. Remove it from those recipes first, or deactivate it.`,
+        );
+      let used = false;
+      for (const entity of [
+        KitchenProduction,
+        KitchenTransfer,
+        BranchStock,
+        BranchStockMovement,
+        BranchTransfer,
+        RefillRequest,
+        StockResetLine,
+      ])
+        used ||= await m.getRepository(entity).existsBy({ item_id: id });
+      const { affected } = await m
+        .getRepository(KitchenRecipeLine)
+        .delete({ final_item_id: id });
+      if (used && !affected)
+        throw new ConflictException(
+          `"${item.name}" has no recipe left to delete. The product itself has been made or sent before, so it stays for its history. Deactivate it instead.`,
+        );
+      if (!used) {
+        // Left at zero when every batch was undone.
+        await m.getRepository(KitchenStock).delete({ item_id: id });
+        await m.getRepository(InventoryItem).delete({ id });
+      }
+      return { deleted: true as const, product_kept: used };
+    });
   }
 
   // ── Kitchen stock ────────────────────────────────────────────────────────
