@@ -34,6 +34,7 @@ import { BranchStock } from './entities/branch-stock.entity';
 import { itemDefaultQty, unitCosts } from './unit-cost.util';
 import { StockPlace, StockResetLine } from './entities/stock-reset.entities';
 import { centralQueue, fifoBreakdown, fifoCost, fifoWorth, noResetSince } from './fifo.util';
+import { resetShare, type StockIn, type StockOut } from './purchase-reset.util';
 import { BranchTransfer } from './entities/branch-transfer.entity';
 import { CoreItemIngredient } from '../core-items/entities/core-item-ingredient.entity';
 import {
@@ -1037,25 +1038,78 @@ export class InventoryService {
     });
   }
 
+  // Stock of this purchase that a Stock Reset set to zero is taken out of the
+  // reset too, so other stock keeps its number and an undo can't bring back
+  // stock whose purchase is gone. Refused only if the stock was sent out.
   async removePurchase(id: string): Promise<{ deleted: true }> {
+    const found = await this.purchases.findOneBy({ id });
+    if (!found) throw new NotFoundException(`Purchase ${id} not found`);
     return this.dataSource.transaction(async (m) => {
+      // Locked before any other read, so everything below is up to date.
+      const item = await this.lockItem(m, found.item_id);
       const repo = m.getRepository(InventoryPurchase);
       const p = await repo.findOneBy({ id });
       if (!p) throw new NotFoundException(`Purchase ${id} not found`);
-      const item = await this.lockItem(m, p.item_id);
-      const { purchased, sent } = await this.stockParts(m, p.item_id, {
-        purchaseId: id,
-      });
+      const share = await this.purchaseResetShare(m, p);
+      const wiped = [...share.values()].reduce((s, q) => s + q, 0);
+      const parts = await this.stockParts(m, p.item_id, { purchaseId: id });
+      const { purchased } = parts;
+      const sent = parts.sent - wiped;
       if (milli(purchased) < milli(sent)) {
         throw new BadRequestException(
-          `Can't delete: ${qtyText(sent)} ${item.unit.name} of "${item.name}" has already left central stock (sent out or reset), ` +
+          `Can't delete: ${qtyText(sent)} ${item.unit.name} of "${item.name}" has already left central stock, ` +
             `and without this purchase only ${qtyText(purchased)} ${item.unit.name} was bought. ` +
-            `Delete or reduce those transfers first.`,
+            `Delete or reduce what was sent to outlets or the kitchen first.`,
         );
+      }
+      const lines = m.getRepository(StockResetLine);
+      const price = num(p.total_price) / num(p.quantity);
+      for (const [lineId, qty] of share) {
+        const line = await lines.findOneByOrFail({ id: lineId });
+        line.before_quantity =
+          milli(num(line.before_quantity) - qty) / 1000;
+        line.quantity = milli(num(line.quantity) + qty) / 1000;
+        line.value =
+          line.quantity === 0
+            ? 0
+            : Math.max(money(num(line.value) - qty * price), 0);
+        await lines.save(line);
       }
       await repo.remove(p);
       return { deleted: true as const };
     });
+  }
+
+  // How much of this purchase each Stock Reset set to zero, by reset line.
+  private async purchaseResetShare(
+    m: EntityManager,
+    p: InventoryPurchase,
+  ): Promise<Map<string, number>> {
+    const ins: { id: string; qty: string }[] = await m.query(
+      'SELECT id, qty FROM (' +
+        'SELECT id, quantity AS qty, created_at FROM inventory_purchases WHERE item_id = ? ' +
+        'UNION ALL SELECT id, quantity AS qty, created_at FROM stock_reset_lines ' +
+        "WHERE item_id = ? AND place = 'CENTRAL' AND active = 1 AND quantity > 0" +
+        ') x ORDER BY created_at ASC, id ASC',
+      [p.item_id, p.item_id],
+    );
+    const outs: { reset_line_id: string | null; qty: string }[] = await m.query(
+      'SELECT reset_line_id, qty FROM (' +
+        'SELECT id, NULL AS reset_line_id, quantity AS qty, created_at FROM inventory_transfers WHERE item_id = ? ' +
+        'UNION ALL SELECT id, NULL, quantity, created_at FROM kitchen_receipts WHERE item_id = ? ' +
+        'UNION ALL SELECT id, id, -quantity, created_at FROM stock_reset_lines ' +
+        "WHERE item_id = ? AND place = 'CENTRAL' AND active = 1 AND quantity < 0" +
+        ') x ORDER BY created_at ASC, id ASC',
+      [p.item_id, p.item_id, p.item_id],
+    );
+    return resetShare(
+      ins.map((r): StockIn => ({ id: r.id, qty: num(r.qty) })),
+      outs.map((r): StockOut => ({
+        reset_line_id: r.reset_line_id,
+        qty: num(r.qty),
+      })),
+      p.id,
+    );
   }
 
   private purchaseView(p: InventoryPurchase): InventoryPurchaseView {

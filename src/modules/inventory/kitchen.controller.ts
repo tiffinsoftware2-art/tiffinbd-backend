@@ -108,6 +108,14 @@ export class KitchenController {
     return this.kitchen.updateFinalProduct(id, dto);
   }
 
+  // Deletes the kitchen recipe, and the product too if it was never made.
+  @Audit('KITCHEN_PRODUCT_DELETE', 'inventory_item')
+  @Delete('products/:id')
+  @Permission('kitchen_recipes', PermissionLevel.EDIT)
+  removeProduct(@Param('id', ParseUUIDPipe) id: string) {
+    return this.kitchen.removeFinalProduct(id);
+  }
+
   // ── Central → kitchen ──
   @Audit('KITCHEN_RECEIVE', 'kitchen_receipt')
   @Post('receipts')
